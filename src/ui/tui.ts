@@ -131,7 +131,7 @@ function renderEntryComponents(entry: EntryRecord, target: Container): void {
     if (role === "user") {
       const text = extractTextFromContent(msg.content).trim();
       if (!text) continue;
-      const box = new Box(1, 0, palette.userBg);
+      const box = new Box(1, 1, palette.userBg);
       box.addChild(new Text(palette.bright(text), 0, 0));
       target.addChild(box);
       target.addChild(new Spacer(1));
