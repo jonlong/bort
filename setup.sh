@@ -80,6 +80,14 @@ install_pi() {
   curl -fsSL https://pi.dev/install.sh | sh
 }
 
+install_bort() {
+  echo "Building and linking bort..."
+  (cd "${SCRIPT_DIR}" && npm ci --no-audit --no-fund && npm run build)
+  ln -sf "${SCRIPT_DIR}/dist/cli.js" /usr/local/bin/bort
+  echo "Linked /usr/local/bin/bort"
+}
+
 ensure_apt_packages
 install_node
 install_pi
+install_bort
