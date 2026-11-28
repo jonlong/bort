@@ -71,13 +71,17 @@ install_node() {
 }
 
 install_pi() {
-  if command -v pi >/dev/null 2>&1 || [ -x /root/.pi/agent/bin/pi ]; then
+  if [ ! -x /root/.pi/agent/bin/pi ] && ! command -v pi >/dev/null 2>&1; then
+    echo "Installing Pi..."
+    curl -fsSL https://pi.dev/install.sh | sh
+  else
     echo "Pi already installed"
-    return
   fi
 
-  echo "Installing Pi..."
-  curl -fsSL https://pi.dev/install.sh | sh
+  if [ -x /root/.pi/agent/bin/pi ]; then
+    ln -sf /root/.pi/agent/bin/pi /usr/local/bin/pi
+    echo "Linked /usr/local/bin/pi"
+  fi
 }
 
 install_bort() {
