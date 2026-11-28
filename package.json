@@ -10,7 +10,7 @@
     "bort": "./dist/cli.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && chmod +x dist/cli.js",
     "typecheck": "tsc --noEmit",
     "bort": "node --experimental-strip-types src/cli.ts"
   },
