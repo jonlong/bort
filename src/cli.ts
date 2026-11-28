@@ -4,6 +4,7 @@ import { BortClient } from "./client.js";
 import { runLogin } from "./login.js";
 import { runServe } from "./serve.js";
 import { runPlainUI } from "./ui/plain.js";
+import { runTui } from "./ui/tui.js";
 
 function usage(): void {
   console.log(`Usage: bort <command>
@@ -11,7 +12,7 @@ function usage(): void {
 Commands:
   login   Sign in to GitHub Copilot (device code flow)
   serve   Run the durable coordinator daemon
-  chat    Attach to the coordinator over its Unix socket
+  chat    Attach to the coordinator over its Unix socket (--plain for plain text)
 
 Environment:
   BORT_STATE_DIR  State directory (default: /var/lib/bort)
@@ -21,7 +22,7 @@ Environment:
 }
 
 async function main(): Promise<void> {
-  const [cmd] = process.argv.slice(2);
+  const [cmd, ...rest] = process.argv.slice(2);
   const config = loadConfig();
 
   switch (cmd) {
@@ -33,7 +34,12 @@ async function main(): Promise<void> {
       break;
     case "chat": {
       const client = await BortClient.connect(config.sockPath);
-      await runPlainUI(client);
+      const usePlain = rest.includes("--plain") || !process.stdin.isTTY;
+      if (usePlain) {
+        await runPlainUI(client);
+      } else {
+        await runTui(client);
+      }
       break;
     }
     case "-h":
