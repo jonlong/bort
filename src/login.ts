@@ -57,9 +57,9 @@ export async function runLogin(config: BortConfig): Promise<void> {
         }
         return chosen.id;
       }
-      const suffix = prompt.placeholder ? ` [${prompt.placeholder}]` : "";
+      const suffix = prompt.placeholder ? ` (e.g. ${prompt.placeholder})` : "";
       const answer = await rl.question(`${prompt.message}${suffix}: `, { signal: prompt.signal });
-      return answer.trim() || prompt.placeholder || "";
+      return answer.trim();
     },
   };
 

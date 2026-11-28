@@ -16,7 +16,7 @@ Commands:
 Environment:
   BORT_STATE_DIR  State directory (default: /var/lib/bort)
   BORT_WORK_DIR   Ephemeral working directory (default: /var/tmp/bort-work)
-  BORT_MODEL      GitHub Copilot model ID (default: claude-sonnet-4.6)
+  BORT_MODEL      GitHub Copilot model ID (default: claude-sonnet-5.5)
 `);
 }
 
