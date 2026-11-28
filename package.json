@@ -1,9 +1,25 @@
 {
   "name": "bort",
-  "version": "0.0.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": "22.23.5"
+  },
+  "bin": {
+    "bort": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc && chmod +x dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "bort": "node --experimental-strip-types src/cli.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.7.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-durable": "1.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
   }
 }
