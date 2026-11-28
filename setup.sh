@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NODE_VERSION="$(tr -d '[:space:]' < "${SCRIPT_DIR}/.nvmrc")"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "setup.sh must be run as root" >&2
+  exit 1
+fi
+
+ensure_apt_packages() {
+  local missing=()
+  for cmd_pkg in "curl:curl" "xz:xz-utils"; do
+    local cmd="${cmd_pkg%%:*}"
+    local pkg="${cmd_pkg##*:}"
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      missing+=("$pkg")
+    fi
+  done
+  if [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then
+    missing+=("ca-certificates")
+  fi
+  if [ "${#missing[@]}" -gt 0 ]; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    apt-get install -y -qq --no-install-recommends "${missing[@]}"
+  fi
+}
+
+install_node() {
+  local target_dir="/usr/local/lib/node/v${NODE_VERSION}"
+  if [ -x /usr/local/bin/node ] && [ "$(/usr/local/bin/node --version)" = "v${NODE_VERSION}" ]; then
+    echo "Node v${NODE_VERSION} already installed at /usr/local/bin/node"
+    return
+  fi
+
+  local arch
+  case "$(uname -m)" in
+    x86_64) arch="x64" ;;
+    aarch64|arm64) arch="arm64" ;;
+    *)
+      echo "Unsupported architecture: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+
+  local tarball="node-v${NODE_VERSION}-linux-${arch}.tar.xz"
+  local base_url="https://nodejs.org/dist/v${NODE_VERSION}"
+  local tmpdir
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "${tmpdir:-}"' RETURN
+
+  echo "Installing Node v${NODE_VERSION} (${arch})..."
+  curl -fsSL "${base_url}/${tarball}" -o "${tmpdir}/${tarball}"
+  curl -fsSL "${base_url}/SHASUMS256.txt" -o "${tmpdir}/SHASUMS256.txt"
+
+  (cd "${tmpdir}" && grep " ${tarball}$" SHASUMS256.txt | sha256sum -c -)
+
+  rm -rf "${target_dir}"
+  mkdir -p "${target_dir}"
+  tar -xJf "${tmpdir}/${tarball}" --strip-components=1 -C "${target_dir}"
+
+  for bin in node npm npx corepack; do
+    if [ -e "${target_dir}/bin/${bin}" ]; then
+      ln -sf "${target_dir}/bin/${bin}" "/usr/local/bin/${bin}"
+    fi
+  done
+
+  echo "Installed Node $(/usr/local/bin/node --version)"
+}
+
+install_pi() {
+  if command -v pi >/dev/null 2>&1 || [ -x /root/.pi/agent/bin/pi ]; then
+    echo "Pi already installed"
+    return
+  fi
+
+  echo "Installing Pi..."
+  curl -fsSL https://pi.dev/install.sh | sh
+}
+
+ensure_apt_packages
+install_node
+install_pi
