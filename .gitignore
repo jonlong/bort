@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.DS_Store
+/var/lib/bort
+state/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sock
+auth.json
