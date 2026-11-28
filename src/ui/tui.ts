@@ -1,5 +1,6 @@
 import type { AgentState, ConversationView, EntryRecord, LiveState, UsageState } from "@earendil-works/pi-durable";
 import {
+  Box,
   Container,
   Editor,
   type EditorTheme,
@@ -8,6 +9,7 @@ import {
   matchesKey,
   ProcessTerminal,
   ScrollView,
+  Spacer,
   Text,
   TuiAltScreen,
   VStack,
@@ -21,6 +23,14 @@ const fg = (hex: string) => {
   const g = (n >> 8) & 255;
   const b = n & 255;
   return (s: string) => `\x1b[38;2;${r};${g};${b}m${s}\x1b[39m`;
+};
+
+const bg = (hex: string) => {
+  const n = Number.parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return (s: string) => `\x1b[48;2;${r};${g};${b}m${s}\x1b[49m`;
 };
 
 const bold = (s: string) => `\x1b[1m${s}\x1b[22m`;
@@ -39,6 +49,10 @@ const palette = {
   yellow: fg("#F0A04F"),
   blue: fg("#9188C4"),
   cyan: fg("#8FB2A8"),
+  userBg: bg("#2E1C1E"),
+  toolPendingBg: bg("#231A1B"),
+  toolSuccessBg: bg("#20261D"),
+  toolErrorBg: bg("#301A19"),
 };
 
 const markdownTheme: MarkdownTheme = {
@@ -103,7 +117,7 @@ function buildFooter(view: ConversationView, busy: boolean, statusMsg?: string):
     : 0;
   const tokenPart = tokens > 0 ? `  ${palette.dim(`${tokens.toLocaleString()} tok`)}` : "";
   const msgPart = statusMsg ? `  ${palette.red(statusMsg)}` : "";
-  const hints = palette.dim("Enter send · Shift+Enter newline · Esc abort · Ctrl+C detach");
+  const hints = palette.dim("Enter send · Esc abort · ^C detach");
 
   return ` ${state}  ${palette.blue(model)}${tokenPart}${msgPart}  ${hints}`;
 }
@@ -117,22 +131,25 @@ function renderEntryComponents(entry: EntryRecord, target: Container): void {
     if (role === "user") {
       const text = extractTextFromContent(msg.content).trim();
       if (!text) continue;
-      target.addChild(new Text(`${bold(palette.bright("you"))} ${palette.bright(text)}`, 1, 0));
-      target.addChild(new Text("", 0, 0));
+      const box = new Box(1, 0, palette.userBg);
+      box.addChild(new Text(palette.bright(text), 0, 0));
+      target.addChild(box);
+      target.addChild(new Spacer(1));
     } else if (role === "assistant") {
       const text = extractTextFromContent(msg.content).trim();
       if (!text) continue;
-      target.addChild(new Text(bold(palette.blue("bort")), 1, 0));
       target.addChild(new Markdown(text, 1, 0, markdownTheme, { color: palette.text }));
-      target.addChild(new Text("", 0, 0));
+      target.addChild(new Spacer(1));
     } else if (role === "toolResult") {
       const name = typeof msg.toolName === "string" ? msg.toolName : "tool";
       const isErr = msg.isError === true;
       const text = extractTextFromContent(msg.content).trim();
       const preview = text.length > 300 ? `${text.slice(0, 300)}…` : text;
-      const label = isErr ? palette.red(`[tool:${name} error]`) : palette.dim(`[tool:${name}]`);
-      target.addChild(new Text(`${label} ${palette.muted(preview)}`, 1, 0));
-      target.addChild(new Text("", 0, 0));
+      const label = isErr ? bold(palette.red(name)) : bold(palette.green(name));
+      const box = new Box(1, 0, isErr ? palette.toolErrorBg : palette.toolSuccessBg);
+      box.addChild(new Text(`${label}${preview ? `\n${palette.muted(preview)}` : ""}`, 0, 0));
+      target.addChild(box);
+      target.addChild(new Spacer(1));
     }
   }
 }
@@ -185,18 +202,20 @@ export async function runTui(client: BortClient): Promise<void> {
     // Live streaming assistant partial
     const partial = liveText(live);
     if (partial) {
-      transcript.addChild(new Text(`${bold(palette.blue("bort"))} ${palette.yellow("…")}`, 1, 0));
       transcript.addChild(new Markdown(partial, 1, 0, markdownTheme, { color: palette.text }));
-      transcript.addChild(new Text("", 0, 0));
+      transcript.addChild(new Spacer(1));
     }
 
     // Live running tools
     if (Array.isArray(live?.tools)) {
       for (const tool of live.tools) {
-        const header = palette.yellow(`[tool:${tool.name}] ${tool.status}…`);
+        const header = bold(palette.yellow(`${tool.name} (${tool.status}…)`));
         const out = tool.output?.trim();
         const body = out ? `\n${palette.muted(out.slice(-400))}` : "";
-        transcript.addChild(new Text(`${header}${body}`, 1, 0));
+        const box = new Box(1, 0, palette.toolPendingBg);
+        box.addChild(new Text(`${header}${body}`, 0, 0));
+        transcript.addChild(box);
+        transcript.addChild(new Spacer(1));
       }
     }
 
