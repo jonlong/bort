@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runBackup, runRestore } from "./backup.js";
 import { loadConfig } from "./config.js";
 import { BortClient } from "./client.js";
 import { runLogin } from "./login.js";
@@ -10,9 +11,11 @@ function usage(): void {
   console.log(`Usage: bort <command>
 
 Commands:
-  login   Sign in to GitHub Copilot (device code flow)
-  serve   Run the durable coordinator daemon
-  chat    Attach to the coordinator over its Unix socket (--plain for plain text)
+  login    Sign in to GitHub Copilot (device code flow)
+  serve    Run the durable coordinator daemon
+  chat     Attach to the coordinator over its Unix socket (--plain for plain text)
+  backup   Write a consistent tar backup of state to stdout
+  restore  Validate and restore a tar backup from stdin
 
 Environment:
   BORT_STATE_DIR  State directory (default: /var/lib/bort)
@@ -42,6 +45,12 @@ async function main(): Promise<void> {
       }
       break;
     }
+    case "backup":
+      await runBackup(config);
+      break;
+    case "restore":
+      await runRestore(config);
+      break;
     case "-h":
     case "--help":
     case undefined:
