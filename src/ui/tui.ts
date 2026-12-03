@@ -1,4 +1,11 @@
-import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type {
+  AssistantMessage,
+  ImageContent,
+  ModelThinkingLevel,
+  TextContent,
+  ThinkingContent,
+  ToolCall,
+} from "@earendil-works/pi-ai";
 import {
   CompactionEntry,
   ResetEntry,
@@ -130,90 +137,100 @@ const THINKING_DESCRIPTIONS: Record<ModelThinkingLevel, string> = {
   max: "Maximum reasoning",
 };
 
+// Typed accessors for Pi Durable's built-in conversation documents (`view.docs` is `Record<string, JsonObject>`).
+const getAgent = (view: TranscriptView): AgentState | undefined =>
+  view.docs["pi.agent"] as AgentState | undefined;
+const getLive = (view: TranscriptView): LiveState | undefined =>
+  view.docs["pi.live"] as LiveState | undefined;
+const getUsage = (view: TranscriptView): UsageState | undefined =>
+  view.docs["pi.usage"] as UsageState | undefined;
+const getInbox = (view: TranscriptView): InboxState | undefined =>
+  view.docs["pi.inbox"] as InboxState | undefined;
+
+type AssistantContentPart = TextContent | ThinkingContent | ToolCall | ImageContent;
+type TextOrImageContent = string | readonly (TextContent | ImageContent)[];
+
 interface RenderOptions {
   readonly toolsExpanded: boolean;
   readonly thinkingExpanded: boolean;
-  readonly toolCalls: ReadonlyMap<string, { name: string; arguments: unknown }>;
+  readonly toolCalls: ReadonlyMap<string, { name: string; arguments: Record<string, unknown> }>;
 }
 
-function collectToolCalls(view: TranscriptView): Map<string, { name: string; arguments: unknown }> {
-  const map = new Map<string, { name: string; arguments: unknown }>();
-  const scanContent = (content: unknown) => {
-    if (!Array.isArray(content)) return;
+function collectToolCalls(
+  view: TranscriptView,
+): Map<string, { name: string; arguments: Record<string, unknown> }> {
+  const map = new Map<string, { name: string; arguments: Record<string, unknown> }>();
+  const scanContent = (content: readonly AssistantContentPart[]) => {
     for (const part of content) {
-      if (!part || typeof part !== "object") continue;
-      const rec = part as Record<string, unknown>;
-      if (rec.type === "toolCall" && typeof rec.id === "string" && typeof rec.name === "string") {
-        map.set(rec.id, { name: rec.name, arguments: rec.arguments });
+      if (part.type === "toolCall") {
+        map.set(part.id, { name: part.name, arguments: part.arguments });
       }
     }
   };
   for (const item of view.items) {
-    if (item.kind !== "entry") continue;
-    const model = (item.entry as { model?: readonly Record<string, unknown>[] }).model;
-    if (!Array.isArray(model)) continue;
-    for (const msg of model) {
+    if (item.kind !== "entry" || !item.entry.model) continue;
+    for (const msg of item.entry.model) {
       if (msg.role === "assistant") scanContent(msg.content);
     }
   }
-  const live = view.docs["pi.live"] as LiveState | undefined;
-  const partialMsg = live?.generation?.message as { content?: unknown } | undefined;
-  if (partialMsg?.content) scanContent(partialMsg.content);
+  const partialMsg = getLive(view)?.generation?.message;
+  if (partialMsg) scanContent(partialMsg.content);
   return map;
 }
 
-function formatToolHeader(name: string, rawArgs: unknown, expanded: boolean): string {
-  const args = rawArgs && typeof rawArgs === "object" ? (rawArgs as Record<string, unknown>) : {};
-  if (name === "bash" && typeof args.command === "string") {
-    const cmd = args.command.trim();
+function formatToolHeader(
+  name: string,
+  args: Record<string, unknown> | undefined,
+  expanded: boolean,
+): string {
+  const record = args ?? {};
+  if (name === "bash" && typeof record.command === "string") {
+    const cmd = record.command.trim();
     const shown = !expanded && cmd.length > 140 ? `${cmd.slice(0, 140)}…` : cmd;
     return bold(palette.bright(`$ ${shown}`));
   }
-  if (name === "read" && typeof args.path === "string") {
+  if (name === "read" && typeof record.path === "string") {
     const range: string[] = [];
-    if (typeof args.offset === "number") range.push(`offset=${args.offset}`);
-    if (typeof args.limit === "number") range.push(`limit=${args.limit}`);
+    if (typeof record.offset === "number") range.push(`offset=${record.offset}`);
+    if (typeof record.limit === "number") range.push(`limit=${record.limit}`);
     const suffix = range.length > 0 ? palette.dim(` (${range.join(", ")})`) : "";
-    return `${bold(palette.cyan("read"))} ${palette.bright(args.path)}${suffix}`;
+    return `${bold(palette.cyan("read"))} ${palette.bright(record.path)}${suffix}`;
   }
-  if (name === "write" && typeof args.path === "string") {
-    const lines = typeof args.content === "string" ? args.content.split("\n").length : 0;
-    return `${bold(palette.cyan("write"))} ${palette.bright(args.path)} ${palette.dim(`(${lines} lines)`)}`;
+  if (name === "write" && typeof record.path === "string") {
+    const lines = typeof record.content === "string" ? record.content.split("\n").length : 0;
+    return `${bold(palette.cyan("write"))} ${palette.bright(record.path)} ${palette.dim(`(${lines} lines)`)}`;
   }
-  if (name === "edit" && typeof args.path === "string") {
-    const count = Array.isArray(args.edits) ? args.edits.length : 1;
-    return `${bold(palette.cyan("edit"))} ${palette.bright(args.path)} ${palette.dim(`(${count} edit${count === 1 ? "" : "s"})`)}`;
+  if (name === "edit" && typeof record.path === "string") {
+    const count = Array.isArray(record.edits) ? record.edits.length : 1;
+    return `${bold(palette.cyan("edit"))} ${palette.bright(record.path)} ${palette.dim(`(${count} edit${count === 1 ? "" : "s"})`)}`;
   }
-  if (name === "codemode" && typeof args.code === "string") {
-    const code = args.code.trim();
+  if (name === "codemode" && typeof record.code === "string") {
+    const code = record.code.trim();
     if (expanded) return `${bold(palette.cyan("codemode"))}\n${palette.muted(code)}`;
     const firstLine = code.split("\n")[0] ?? "";
     const lineCount = code.split("\n").length;
     const summary = lineCount > 1 ? `${firstLine.slice(0, 90)}… (${lineCount} lines)` : firstLine.slice(0, 110);
     return `${bold(palette.cyan("codemode"))} ${palette.muted(summary)}`;
   }
-  const serialized = JSON.stringify(args);
+  const serialized = JSON.stringify(record);
   if (!serialized || serialized === "{}") return bold(palette.cyan(name));
   const shown = !expanded && serialized.length > 120 ? `${serialized.slice(0, 120)}…` : serialized;
   return `${bold(palette.cyan(name))} ${palette.muted(shown)}`;
 }
 
-function formatDuration(durationMs: unknown): string | undefined {
-  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) {
+function formatDuration(durationMs: number | undefined): string | undefined {
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) {
     return undefined;
   }
   return `${(durationMs / 1000).toFixed(1)}s`;
 }
 
-function extractPlainText(content: unknown): string {
+function extractPlainText(content: TextOrImageContent): string {
   if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
   const parts: string[] = [];
   for (const part of content) {
-    if (!part || typeof part !== "object") continue;
-    const record = part as Record<string, unknown>;
-    if (record.type === "text" && typeof record.text === "string") {
-      parts.push(record.text);
+    if (part.type === "text") {
+      parts.push(part.text);
     }
   }
   return parts.join("");
@@ -271,24 +288,16 @@ function renderThinkingBlock(thinking: string, target: Container, expanded: bool
   target.addChild(new Spacer(1));
 }
 
-function renderAssistantContent(content: unknown, target: Container, opts: RenderOptions): void {
-  if (typeof content === "string") {
-    const trimmed = content.trim();
-    if (trimmed) {
-      target.addChild(new Markdown(trimmed, 1, 0, markdownTheme, { color: palette.text }));
-      target.addChild(new Spacer(1));
-    }
-    return;
-  }
-  if (!Array.isArray(content)) return;
-
+function renderAssistantContent(
+  content: AssistantMessage["content"],
+  target: Container,
+  opts: RenderOptions,
+): void {
   for (const part of content) {
-    if (!part || typeof part !== "object") continue;
-    const record = part as Record<string, unknown>;
-    if (record.type === "thinking" && typeof record.thinking === "string") {
-      renderThinkingBlock(record.thinking, target, opts.thinkingExpanded);
-    } else if (record.type === "text" && typeof record.text === "string") {
-      const trimmed = record.text.trim();
+    if (part.type === "thinking") {
+      renderThinkingBlock(part.thinking, target, opts.thinkingExpanded);
+    } else if (part.type === "text") {
+      const trimmed = part.text.trim();
       if (trimmed) {
         target.addChild(new Markdown(trimmed, 1, 0, markdownTheme, { color: palette.text }));
         target.addChild(new Spacer(1));
@@ -297,10 +306,17 @@ function renderAssistantContent(content: unknown, target: Container, opts: Rende
   }
 }
 
+function getDiffFromDetails(details: unknown): string | undefined {
+  if (details && typeof details === "object" && "diff" in details && typeof details.diff === "string") {
+    return details.diff;
+  }
+  return undefined;
+}
+
 function renderEntryComponents(entry: EntryRecord, target: Container, opts: RenderOptions): void {
   if (CompactionEntry.is(entry)) {
-    const model = (entry as { model?: readonly Record<string, unknown>[] }).model;
-    const summary = Array.isArray(model) && model[0] ? extractPlainText(model[0].content).trim() : "";
+    const firstMsg = entry.model?.[0];
+    const summary = firstMsg?.role === "user" ? extractPlainText(firstMsg.content).trim() : "";
     const box = new Box(1, 1, palette.noticeBg);
     const body = summary
       ? `\n\n${palette.muted(formatCollapsedOutput(summary, opts.toolsExpanded, 4, 280))}`
@@ -312,8 +328,8 @@ function renderEntryComponents(entry: EntryRecord, target: Container, opts: Rend
   }
 
   if (ResetEntry.is(entry)) {
-    const model = (entry as { model?: readonly Record<string, unknown>[] }).model;
-    const handoff = Array.isArray(model) && model[0] ? extractPlainText(model[0].content).trim() : "";
+    const firstMsg = entry.model?.[0];
+    const handoff = firstMsg?.role === "user" ? extractPlainText(firstMsg.content).trim() : "";
     const box = new Box(1, 1, palette.noticeBg);
     const body = handoff ? `\n\n${palette.muted(handoff)}` : "";
     box.addChild(new Text(`${bold(palette.yellow("─── New context (reset) ───"))}${body}`, 0, 0));
@@ -323,27 +339,22 @@ function renderEntryComponents(entry: EntryRecord, target: Container, opts: Rend
   }
 
   if (ToolResultEntry.is(entry)) {
-    const model = (entry as { model?: readonly Record<string, unknown>[] }).model;
-    const msg = Array.isArray(model) ? model[0] : undefined;
-    if (!msg) return;
+    const msg = entry.model?.[0];
+    if (!msg || msg.role !== "toolResult") return;
 
-    const callId = typeof msg.toolCallId === "string" ? msg.toolCallId : undefined;
-    const call = callId ? opts.toolCalls.get(callId) : undefined;
-    const name = typeof msg.toolName === "string" ? msg.toolName : (call?.name ?? "tool");
-    const isErr = msg.isError === true;
-    const details = msg.details as Record<string, unknown> | undefined;
-    const diff = typeof details?.diff === "string" ? details.diff : undefined;
+    const call = opts.toolCalls.get(msg.toolCallId);
+    const name = msg.toolName || call?.name || "tool";
+    const diff = getDiffFromDetails(msg.details);
 
     // Pi Durable appends rendered diagnostics as the trailing item of `msg.content`
     // while preserving structured diagnostics in `entry.data.diagnostics`.
     const diagnostics = Array.isArray(entry.data?.diagnostics) ? entry.data.diagnostics : [];
-    const rawContent = Array.isArray(msg.content) ? msg.content : [];
-    const outputContent = diagnostics.length > 0 ? rawContent.slice(0, -1) : rawContent;
+    const outputContent = diagnostics.length > 0 ? msg.content.slice(0, -1) : msg.content;
     const outputText = extractPlainText(outputContent).trim();
 
     const sections: string[] = [formatToolHeader(name, call?.arguments, opts.toolsExpanded)];
 
-    if (diff && !isErr) {
+    if (diff && !msg.isError) {
       sections.push(renderDiffText(diff, opts.toolsExpanded));
     } else if (outputText) {
       sections.push(palette.muted(formatCollapsedOutput(outputText, opts.toolsExpanded)));
@@ -365,26 +376,24 @@ function renderEntryComponents(entry: EntryRecord, target: Container, opts: Rend
       sections.push(palette.dim(`Took ${dur}`));
     }
 
-    const box = new Box(1, 1, isErr ? palette.toolErrorBg : palette.toolSuccessBg);
+    const box = new Box(1, 1, msg.isError ? palette.toolErrorBg : palette.toolSuccessBg);
     box.addChild(new Text(sections.join("\n\n"), 0, 0));
     target.addChild(box);
     target.addChild(new Spacer(1));
     return;
   }
 
-  const model = (entry as { model?: readonly Record<string, unknown>[] }).model;
-  if (!Array.isArray(model) || model.length === 0) return;
+  if (!entry.model || entry.model.length === 0) return;
 
-  for (const msg of model) {
-    const role = typeof msg.role === "string" ? msg.role : entry.kind;
-    if (role === "user") {
+  for (const msg of entry.model) {
+    if (msg.role === "user") {
       const text = extractPlainText(msg.content).trim();
       if (!text) continue;
       const box = new Box(1, 1, palette.userBg);
       box.addChild(new Text(palette.bright(text), 0, 0));
       target.addChild(box);
       target.addChild(new Spacer(1));
-    } else if (role === "assistant") {
+    } else if (msg.role === "assistant") {
       renderAssistantContent(msg.content, target, opts);
     }
   }
@@ -400,7 +409,7 @@ function estimateContextUsage(
   view: TranscriptView,
   models: readonly ModelInfo[],
 ): { pct: number; window: number } | undefined {
-  const agent = view.docs["pi.agent"] as AgentState | undefined;
+  const agent = getAgent(view);
   const currentModel = agent?.model
     ? models.find((m) => m.provider === agent.model?.provider && m.id === agent.model?.modelId)
     : undefined;
@@ -411,18 +420,14 @@ function estimateContextUsage(
     const item = view.items[i];
     if (item?.kind !== "entry") continue;
     if (ResetEntry.is(item.entry)) break;
-    const model = (item.entry as { model?: readonly Record<string, unknown>[] }).model;
-    if (!Array.isArray(model)) continue;
-    for (let j = model.length - 1; j >= 0; j--) {
-      const msg = model[j];
+    const messages = item.entry.model;
+    if (!messages) continue;
+    for (let j = messages.length - 1; j >= 0; j--) {
+      const msg = messages[j];
       if (msg?.role !== "assistant") continue;
-      const usage = msg.usage as
-        | { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number }
-        | undefined;
-      if (!usage) continue;
       const used =
-        usage.totalTokens ??
-        (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+        msg.usage.totalTokens ??
+        msg.usage.input + msg.usage.output + msg.usage.cacheRead + msg.usage.cacheWrite;
       if (used > 0) {
         return { pct: Math.min(100, (used / ctxWindow) * 100), window: ctxWindow };
       }
@@ -454,9 +459,9 @@ function buildFooterParts(
   statusMsg?: string,
   statusKind: "info" | "error" = "info",
 ): { cwd: string; left: string; right: string } {
-  const agent = view.docs["pi.agent"] as AgentState | undefined;
-  const usage = view.docs["pi.usage"] as UsageState | undefined;
-  const live = view.docs["pi.live"] as LiveState | undefined;
+  const agent = getAgent(view);
+  const usage = getUsage(view);
+  const live = getLive(view);
 
   const cwd = palette.dim(agent?.cwd ?? "");
 
@@ -617,7 +622,7 @@ class ModelPickerOverlay implements Component, Focusable {
   #applyFilter(): void {
     const query = this.#input.getValue().trim();
     const filtered = query
-      ? fuzzyFilter(this.#allModels as ModelInfo[], query, (m) => `${m.id} ${m.provider} ${m.name}`)
+      ? fuzzyFilter([...this.#allModels], query, (m) => `${m.id} ${m.provider} ${m.name}`)
       : this.#allModels;
     this.#listContainer.clear();
     this.#list = this.#buildList(filtered, query.length === 0);
@@ -724,7 +729,10 @@ class ThinkingPickerOverlay implements Component, Focusable {
       }
     }
     list.onSelect = (item) => {
-      this.#onSelect(item.value as ModelThinkingLevel);
+      const chosen = this.#levels.find((l) => l === item.value);
+      if (chosen) {
+        this.#onSelect(chosen);
+      }
     };
     list.onCancel = () => {
       this.#onCancel();
@@ -891,12 +899,11 @@ export async function runTui(client: BortClient): Promise<void> {
       }
     }
 
-    const live = view.docs["pi.live"] as LiveState | undefined;
+    const live = getLive(view);
 
     // Live streaming assistant partial (thinking + text)
-    const partialMsg = live?.generation?.message as { content?: unknown } | undefined;
-    if (partialMsg?.content) {
-      renderAssistantContent(partialMsg.content, transcript, opts);
+    if (live?.generation?.message) {
+      renderAssistantContent(live.generation.message.content, transcript, opts);
     }
 
     // Live running tools + nested calls (e.g., codemode) as unified padded cards
@@ -965,7 +972,7 @@ export async function runTui(client: BortClient): Promise<void> {
 
     // Queued inbox items pinned above editor
     inboxContainer.clear();
-    const inboxText = buildInboxText(view.docs["pi.inbox"] as InboxState | undefined);
+    const inboxText = buildInboxText(getInbox(view));
     if (inboxText) {
       const box = new Box(1, 0, palette.inboxBg);
       box.addChild(new Text(inboxText, 0, 0));
@@ -983,8 +990,7 @@ export async function runTui(client: BortClient): Promise<void> {
       syncView(client.getTranscript());
       return;
     }
-    const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
-    const currentId = agent?.model?.modelId;
+    const currentId = getAgent(client.getTranscript())?.model?.modelId;
     const overlay = new ModelPickerOverlay(
       models,
       currentId,
@@ -1015,7 +1021,7 @@ export async function runTui(client: BortClient): Promise<void> {
   };
 
   const getAvailableThinkingLevels = (): readonly ModelThinkingLevel[] => {
-    const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+    const agent = getAgent(client.getTranscript());
     const current = agent?.model
       ? client
           .getModels()
@@ -1028,7 +1034,7 @@ export async function runTui(client: BortClient): Promise<void> {
   };
 
   const openThinkingPicker = () => {
-    const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+    const agent = getAgent(client.getTranscript());
     const levels = getAvailableThinkingLevels();
     const currentLevel: ModelThinkingLevel = agent?.thinkingLevel ?? levels[0] ?? "off";
     const overlay = new ThinkingPickerOverlay(
@@ -1079,8 +1085,7 @@ export async function runTui(client: BortClient): Promise<void> {
         await openModelPicker();
         return true;
       }
-      const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
-      const defaultProvider = agent?.model?.provider ?? "github-copilot";
+      const defaultProvider = getAgent(client.getTranscript())?.model?.provider ?? "github-copilot";
       const slash = arg.indexOf("/");
       const model =
         slash === -1
@@ -1098,8 +1103,8 @@ export async function runTui(client: BortClient): Promise<void> {
         return true;
       }
       const levels = getAvailableThinkingLevels();
-      const level = arg.toLowerCase() as ModelThinkingLevel;
-      if (!levels.includes(level)) {
+      const level = levels.find((l) => l === arg.toLowerCase());
+      if (!level) {
         setStatus(`invalid thinking level: ${arg} (available: ${levels.join(", ")})`, "error");
         syncView(client.getTranscript());
         return true;
@@ -1232,7 +1237,7 @@ export async function runTui(client: BortClient): Promise<void> {
         return { consume: true };
       }
       if (matchesKey(data, "escape")) {
-        const live = client.getTranscript().docs["pi.live"] as LiveState | undefined;
+        const live = getLive(client.getTranscript());
         const hasCompactions = Array.isArray(live?.compactions) && live.compactions.length > 0;
         if (client.isBusy() || hasCompactions) {
           client.abort();
@@ -1260,7 +1265,7 @@ export async function runTui(client: BortClient): Promise<void> {
         return { consume: true };
       }
       if (matchesKey(data, "shift+tab")) {
-        const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+        const agent = getAgent(client.getTranscript());
         const levels = getAvailableThinkingLevels();
         const current = agent?.thinkingLevel ?? levels[0] ?? "off";
         const idx = levels.indexOf(current);
