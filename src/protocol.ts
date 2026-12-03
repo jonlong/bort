@@ -15,6 +15,7 @@ export interface ModelInfo {
   readonly name: string;
   readonly contextWindow: number;
   readonly reasoning: boolean;
+  readonly thinkingLevels: readonly ModelThinkingLevel[];
 }
 
 export type EntriesQuery = Omit<EntryQuery, "conversationId">;

@@ -1,7 +1,7 @@
 import { chmod, unlink, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createModels, type Models } from "@earendil-works/pi-ai/models";
+import { createModels, getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai/models";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
@@ -53,6 +53,7 @@ async function listModelInfos(models: Models): Promise<ModelInfo[]> {
     name: m.name,
     contextWindow: m.contextWindow,
     reasoning: m.reasoning,
+    thinkingLevels: getSupportedThinkingLevels(m),
   }));
 }
 

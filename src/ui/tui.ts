@@ -104,16 +104,7 @@ const editorTheme: EditorTheme = {
   },
 };
 
-const THINKING_CYCLE: readonly ModelThinkingLevel[] = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-];
-
-const THINKING_LEVELS: readonly ModelThinkingLevel[] = [
+const DEFAULT_THINKING_LEVELS: readonly ModelThinkingLevel[] = [
   "off",
   "minimal",
   "low",
@@ -132,8 +123,6 @@ const THINKING_DESCRIPTIONS: Record<ModelThinkingLevel, string> = {
   xhigh: "Extra-high reasoning (~32k tokens)",
   max: "Maximum reasoning",
 };
-
-const VALID_THINKING_LEVELS = new Set<string>(THINKING_LEVELS);
 
 interface RenderOptions {
   readonly toolsExpanded: boolean;
@@ -591,6 +580,7 @@ class ModelPickerOverlay implements Component, Focusable {
 
 class ThinkingPickerOverlay implements Component, Focusable {
   readonly capturesViewportInput = true;
+  readonly #levels: readonly ModelThinkingLevel[];
   readonly #currentLevel: ModelThinkingLevel;
   readonly #input: Input;
   readonly #box: Box;
@@ -601,10 +591,12 @@ class ThinkingPickerOverlay implements Component, Focusable {
   readonly #onCancel: () => void;
 
   constructor(
+    levels: readonly ModelThinkingLevel[],
     currentLevel: ModelThinkingLevel,
     onSelect: (level: ModelThinkingLevel) => void,
     onCancel: () => void,
   ) {
+    this.#levels = levels;
     this.#currentLevel = currentLevel;
     this.#onSelect = onSelect;
     this.#onCancel = onCancel;
@@ -615,7 +607,7 @@ class ThinkingPickerOverlay implements Component, Focusable {
       placeholderStyle: palette.dim,
     });
     this.#listContainer = new Container();
-    this.#list = this.#buildList(THINKING_LEVELS, true);
+    this.#list = this.#buildList(this.#levels, true);
     this.#listContainer.addChild(this.#list);
 
     this.#box = new Box(1, 1, palette.noticeBg);
@@ -670,11 +662,11 @@ class ThinkingPickerOverlay implements Component, Focusable {
     const query = this.#input.getValue().trim();
     const filtered = query
       ? fuzzyFilter(
-          [...THINKING_LEVELS],
+          [...this.#levels],
           query,
           (level) => `${level} ${THINKING_DESCRIPTIONS[level]}`,
         )
-      : THINKING_LEVELS;
+      : this.#levels;
     this.#listContainer.clear();
     this.#list = this.#buildList(filtered, query.length === 0);
     this.#listContainer.addChild(this.#list);
@@ -897,10 +889,25 @@ export async function runTui(client: BortClient): Promise<void> {
     tui.requestRender();
   };
 
+  const getAvailableThinkingLevels = (): readonly ModelThinkingLevel[] => {
+    const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+    const current = agent?.model
+      ? client
+          .getModels()
+          .find((m) => m.provider === agent.model?.provider && m.id === agent.model?.modelId)
+      : undefined;
+    if (current && Array.isArray(current.thinkingLevels) && current.thinkingLevels.length > 0) {
+      return current.thinkingLevels;
+    }
+    return DEFAULT_THINKING_LEVELS;
+  };
+
   const openThinkingPicker = () => {
     const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
-    const currentLevel: ModelThinkingLevel = agent?.thinkingLevel ?? "off";
+    const levels = getAvailableThinkingLevels();
+    const currentLevel: ModelThinkingLevel = agent?.thinkingLevel ?? levels[0] ?? "off";
     const overlay = new ThinkingPickerOverlay(
+      levels,
       currentLevel,
       (chosen) => {
         tui.hideOverlay();
@@ -965,13 +972,14 @@ export async function runTui(client: BortClient): Promise<void> {
         openThinkingPicker();
         return true;
       }
-      const level = arg.toLowerCase();
-      if (!VALID_THINKING_LEVELS.has(level)) {
-        setStatus(`invalid thinking level: ${arg} (use off|minimal|low|medium|high|xhigh|max)`, "error");
+      const levels = getAvailableThinkingLevels();
+      const level = arg.toLowerCase() as ModelThinkingLevel;
+      if (!levels.includes(level)) {
+        setStatus(`invalid thinking level: ${arg} (available: ${levels.join(", ")})`, "error");
         syncView(client.getTranscript());
         return true;
       }
-      await client.configure({ thinkingLevel: level as ModelThinkingLevel });
+      await client.configure({ thinkingLevel: level });
       setStatus(`thinking → ${level}`, "info");
       syncView(client.getTranscript());
       return true;
@@ -1129,9 +1137,10 @@ export async function runTui(client: BortClient): Promise<void> {
       }
       if (matchesKey(data, "shift+tab")) {
         const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
-        const current = agent?.thinkingLevel ?? "off";
-        const idx = THINKING_CYCLE.indexOf(current);
-        const next = THINKING_CYCLE[(idx + 1) % THINKING_CYCLE.length] ?? "off";
+        const levels = getAvailableThinkingLevels();
+        const current = agent?.thinkingLevel ?? levels[0] ?? "off";
+        const idx = levels.indexOf(current);
+        const next = levels[(idx + 1) % levels.length] ?? levels[0] ?? "off";
         void client
           .configure({ thinkingLevel: next })
           .then(() => {
