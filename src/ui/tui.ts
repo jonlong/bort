@@ -1,12 +1,15 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import type {
-  AgentState,
-  EntryRecord,
-  InboxState,
-  LiveState,
-  NestedToolSlot,
-  TranscriptView,
-  UsageState,
+import {
+  CompactionEntry,
+  ResetEntry,
+  ToolResultEntry,
+  type AgentState,
+  type EntryRecord,
+  type InboxState,
+  type LiveState,
+  type NestedToolSlot,
+  type TranscriptView,
+  type UsageState,
 } from "@earendil-works/pi-durable";
 import {
   Box,
@@ -17,7 +20,9 @@ import {
   type EditorTheme,
   type Focusable,
   fuzzyFilter,
+  HStack,
   Input,
+  Loader,
   Markdown,
   type MarkdownTheme,
   matchesKey,
@@ -29,6 +34,7 @@ import {
   Spacer,
   Text,
   TuiAltScreen,
+  visibleWidth,
   VStack,
 } from "@earendil-works/pi-tui";
 import type { BortClient } from "../client.js";
@@ -127,6 +133,76 @@ const THINKING_DESCRIPTIONS: Record<ModelThinkingLevel, string> = {
 interface RenderOptions {
   readonly toolsExpanded: boolean;
   readonly thinkingExpanded: boolean;
+  readonly toolCalls: ReadonlyMap<string, { name: string; arguments: unknown }>;
+}
+
+function collectToolCalls(view: TranscriptView): Map<string, { name: string; arguments: unknown }> {
+  const map = new Map<string, { name: string; arguments: unknown }>();
+  const scanContent = (content: unknown) => {
+    if (!Array.isArray(content)) return;
+    for (const part of content) {
+      if (!part || typeof part !== "object") continue;
+      const rec = part as Record<string, unknown>;
+      if (rec.type === "toolCall" && typeof rec.id === "string" && typeof rec.name === "string") {
+        map.set(rec.id, { name: rec.name, arguments: rec.arguments });
+      }
+    }
+  };
+  for (const item of view.items) {
+    if (item.kind !== "entry") continue;
+    const model = (item.entry as { model?: readonly Record<string, unknown>[] }).model;
+    if (!Array.isArray(model)) continue;
+    for (const msg of model) {
+      if (msg.role === "assistant") scanContent(msg.content);
+    }
+  }
+  const live = view.docs["pi.live"] as LiveState | undefined;
+  const partialMsg = live?.generation?.message as { content?: unknown } | undefined;
+  if (partialMsg?.content) scanContent(partialMsg.content);
+  return map;
+}
+
+function formatToolHeader(name: string, rawArgs: unknown, expanded: boolean): string {
+  const args = rawArgs && typeof rawArgs === "object" ? (rawArgs as Record<string, unknown>) : {};
+  if (name === "bash" && typeof args.command === "string") {
+    const cmd = args.command.trim();
+    const shown = !expanded && cmd.length > 140 ? `${cmd.slice(0, 140)}…` : cmd;
+    return bold(palette.bright(`$ ${shown}`));
+  }
+  if (name === "read" && typeof args.path === "string") {
+    const range: string[] = [];
+    if (typeof args.offset === "number") range.push(`offset=${args.offset}`);
+    if (typeof args.limit === "number") range.push(`limit=${args.limit}`);
+    const suffix = range.length > 0 ? palette.dim(` (${range.join(", ")})`) : "";
+    return `${bold(palette.cyan("read"))} ${palette.bright(args.path)}${suffix}`;
+  }
+  if (name === "write" && typeof args.path === "string") {
+    const lines = typeof args.content === "string" ? args.content.split("\n").length : 0;
+    return `${bold(palette.cyan("write"))} ${palette.bright(args.path)} ${palette.dim(`(${lines} lines)`)}`;
+  }
+  if (name === "edit" && typeof args.path === "string") {
+    const count = Array.isArray(args.edits) ? args.edits.length : 1;
+    return `${bold(palette.cyan("edit"))} ${palette.bright(args.path)} ${palette.dim(`(${count} edit${count === 1 ? "" : "s"})`)}`;
+  }
+  if (name === "codemode" && typeof args.code === "string") {
+    const code = args.code.trim();
+    if (expanded) return `${bold(palette.cyan("codemode"))}\n${palette.muted(code)}`;
+    const firstLine = code.split("\n")[0] ?? "";
+    const lineCount = code.split("\n").length;
+    const summary = lineCount > 1 ? `${firstLine.slice(0, 90)}… (${lineCount} lines)` : firstLine.slice(0, 110);
+    return `${bold(palette.cyan("codemode"))} ${palette.muted(summary)}`;
+  }
+  const serialized = JSON.stringify(args);
+  if (!serialized || serialized === "{}") return bold(palette.cyan(name));
+  const shown = !expanded && serialized.length > 120 ? `${serialized.slice(0, 120)}…` : serialized;
+  return `${bold(palette.cyan(name))} ${palette.muted(shown)}`;
+}
+
+function formatDuration(durationMs: unknown): string | undefined {
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) {
+    return undefined;
+  }
+  return `${(durationMs / 1000).toFixed(1)}s`;
 }
 
 function extractPlainText(content: unknown): string {
@@ -141,44 +217,6 @@ function extractPlainText(content: unknown): string {
     }
   }
   return parts.join("");
-}
-
-function formatToolCallArgs(name: string, rawArgs: unknown, expanded: boolean): string {
-  const args = rawArgs && typeof rawArgs === "object" ? (rawArgs as Record<string, unknown>) : {};
-  if (name === "bash" && typeof args.command === "string") {
-    const cmd = args.command.trim();
-    if (!expanded && cmd.length > 140) {
-      return `$ ${cmd.slice(0, 140)}…`;
-    }
-    return `$ ${cmd}`;
-  }
-  if (name === "read" && typeof args.path === "string") {
-    const range: string[] = [];
-    if (typeof args.offset === "number") range.push(`offset=${args.offset}`);
-    if (typeof args.limit === "number") range.push(`limit=${args.limit}`);
-    return range.length > 0 ? `${args.path} (${range.join(", ")})` : args.path;
-  }
-  if (name === "write" && typeof args.path === "string") {
-    const lines = typeof args.content === "string" ? args.content.split("\n").length : 0;
-    return `${args.path} (${lines} lines)`;
-  }
-  if (name === "edit" && typeof args.path === "string") {
-    const count = Array.isArray(args.edits) ? args.edits.length : 1;
-    return `${args.path} (${count} edit${count === 1 ? "" : "s"})`;
-  }
-  if (name === "codemode" && typeof args.code === "string") {
-    const code = args.code.trim();
-    if (expanded) return code;
-    const firstLine = code.split("\n")[0] ?? "";
-    const lineCount = code.split("\n").length;
-    return lineCount > 1 ? `${firstLine.slice(0, 100)}… (${lineCount} lines)` : firstLine.slice(0, 120);
-  }
-  const serialized = JSON.stringify(args);
-  if (!serialized || serialized === "{}") return "";
-  if (!expanded && serialized.length > 120) {
-    return `${serialized.slice(0, 120)}…`;
-  }
-  return serialized;
 }
 
 function renderDiffText(diff: string, expanded: boolean): string {
@@ -220,22 +258,16 @@ function formatCollapsedOutput(text: string, expanded: boolean, maxLines = 8, ma
 function renderThinkingBlock(thinking: string, target: Container, expanded: boolean): void {
   const trimmed = thinking.trim();
   if (!trimmed) return;
-  const box = new Box(1, 0, palette.thinkingBg);
   if (!expanded) {
     const lines = trimmed.split("\n").length;
-    box.addChild(
-      new Text(
-        palette.dim(`▸ thinking (${lines} line${lines === 1 ? "" : "s"} · ^T expand)`),
-        0,
-        0,
-      ),
+    target.addChild(
+      new Text(italic(palette.dim(`Thinking… (${lines} line${lines === 1 ? "" : "s"} · ^T expand)`)), 1, 0),
     );
   } else {
-    box.addChild(
-      new Text(`${palette.dim("▾ thinking")}\n${italic(palette.muted(trimmed))}`, 0, 0),
+    target.addChild(
+      new Markdown(trimmed, 1, 0, markdownTheme, { color: (s) => italic(palette.dim(s)) }),
     );
   }
-  target.addChild(box);
   target.addChild(new Spacer(1));
 }
 
@@ -261,21 +293,17 @@ function renderAssistantContent(content: unknown, target: Container, opts: Rende
         target.addChild(new Markdown(trimmed, 1, 0, markdownTheme, { color: palette.text }));
         target.addChild(new Spacer(1));
       }
-    } else if (record.type === "toolCall" && typeof record.name === "string") {
-      const summary = formatToolCallArgs(record.name, record.arguments, opts.toolsExpanded);
-      const header = `${bold(palette.cyan(`⚙ ${record.name}`))}${summary ? `  ${palette.muted(summary)}` : ""}`;
-      target.addChild(new Text(header, 1, 0));
     }
   }
 }
 
 function renderEntryComponents(entry: EntryRecord, target: Container, opts: RenderOptions): void {
-  if (entry.kind === "pi.compaction") {
-    const data = entry.data as { summary?: unknown } | undefined;
-    const summary = typeof data?.summary === "string" ? data.summary.trim() : "";
-    const box = new Box(1, 0, palette.noticeBg);
+  if (CompactionEntry.is(entry)) {
+    const model = (entry as { model?: readonly Record<string, unknown>[] }).model;
+    const summary = Array.isArray(model) && model[0] ? extractPlainText(model[0].content).trim() : "";
+    const box = new Box(1, 1, palette.noticeBg);
     const body = summary
-      ? `\n${palette.muted(formatCollapsedOutput(summary, opts.toolsExpanded, 4, 280))}`
+      ? `\n\n${palette.muted(formatCollapsedOutput(summary, opts.toolsExpanded, 4, 280))}`
       : "";
     box.addChild(new Text(`${bold(palette.blue("─── Context compacted ───"))}${body}`, 0, 0));
     target.addChild(box);
@@ -283,12 +311,62 @@ function renderEntryComponents(entry: EntryRecord, target: Container, opts: Rend
     return;
   }
 
-  if (entry.kind === "pi.reset") {
-    const data = entry.data as { handoff?: unknown } | undefined;
-    const handoff = typeof data?.handoff === "string" ? data.handoff.trim() : "";
-    const box = new Box(1, 0, palette.noticeBg);
-    const body = handoff ? `\n${palette.muted(handoff)}` : "";
+  if (ResetEntry.is(entry)) {
+    const model = (entry as { model?: readonly Record<string, unknown>[] }).model;
+    const handoff = Array.isArray(model) && model[0] ? extractPlainText(model[0].content).trim() : "";
+    const box = new Box(1, 1, palette.noticeBg);
+    const body = handoff ? `\n\n${palette.muted(handoff)}` : "";
     box.addChild(new Text(`${bold(palette.yellow("─── New context (reset) ───"))}${body}`, 0, 0));
+    target.addChild(box);
+    target.addChild(new Spacer(1));
+    return;
+  }
+
+  if (ToolResultEntry.is(entry)) {
+    const model = (entry as { model?: readonly Record<string, unknown>[] }).model;
+    const msg = Array.isArray(model) ? model[0] : undefined;
+    if (!msg) return;
+
+    const callId = typeof msg.toolCallId === "string" ? msg.toolCallId : undefined;
+    const call = callId ? opts.toolCalls.get(callId) : undefined;
+    const name = typeof msg.toolName === "string" ? msg.toolName : (call?.name ?? "tool");
+    const isErr = msg.isError === true;
+    const details = msg.details as Record<string, unknown> | undefined;
+    const diff = typeof details?.diff === "string" ? details.diff : undefined;
+
+    // Pi Durable appends rendered diagnostics as the trailing item of `msg.content`
+    // while preserving structured diagnostics in `entry.data.diagnostics`.
+    const diagnostics = Array.isArray(entry.data?.diagnostics) ? entry.data.diagnostics : [];
+    const rawContent = Array.isArray(msg.content) ? msg.content : [];
+    const outputContent = diagnostics.length > 0 ? rawContent.slice(0, -1) : rawContent;
+    const outputText = extractPlainText(outputContent).trim();
+
+    const sections: string[] = [formatToolHeader(name, call?.arguments, opts.toolsExpanded)];
+
+    if (diff && !isErr) {
+      sections.push(renderDiffText(diff, opts.toolsExpanded));
+    } else if (outputText) {
+      sections.push(palette.muted(formatCollapsedOutput(outputText, opts.toolsExpanded)));
+    }
+
+    if (diagnostics.length > 0) {
+      const diagLines = diagnostics.map((d) =>
+        d.severity === "error"
+          ? palette.red(d.message)
+          : d.severity === "warn"
+            ? palette.yellow(d.message)
+            : palette.dim(d.message),
+      );
+      sections.push(diagLines.join("\n"));
+    }
+
+    const dur = formatDuration(msg.durationMs);
+    if (dur) {
+      sections.push(palette.dim(`Took ${dur}`));
+    }
+
+    const box = new Box(1, 1, isErr ? palette.toolErrorBg : palette.toolSuccessBg);
+    box.addChild(new Text(sections.join("\n\n"), 0, 0));
     target.addChild(box);
     target.addChild(new Spacer(1));
     return;
@@ -308,39 +386,20 @@ function renderEntryComponents(entry: EntryRecord, target: Container, opts: Rend
       target.addChild(new Spacer(1));
     } else if (role === "assistant") {
       renderAssistantContent(msg.content, target, opts);
-    } else if (role === "toolResult") {
-      const name = typeof msg.toolName === "string" ? msg.toolName : "tool";
-      const isErr = msg.isError === true;
-      const details = msg.details as Record<string, unknown> | undefined;
-      const diff = typeof details?.diff === "string" ? details.diff : undefined;
-      const text = extractPlainText(msg.content).trim();
-
-      const label = isErr ? bold(palette.red(`✗ ${name}`)) : bold(palette.green(`✓ ${name}`));
-      const box = new Box(1, 0, isErr ? palette.toolErrorBg : palette.toolSuccessBg);
-
-      if (diff && !isErr) {
-        box.addChild(new Text(`${label}\n${renderDiffText(diff, opts.toolsExpanded)}`, 0, 0));
-      } else if (text) {
-        box.addChild(
-          new Text(
-            `${label}\n${palette.muted(formatCollapsedOutput(text, opts.toolsExpanded))}`,
-            0,
-            0,
-          ),
-        );
-      } else {
-        box.addChild(new Text(label, 0, 0));
-      }
-      target.addChild(box);
-      target.addChild(new Spacer(1));
     }
   }
 }
 
-function estimateContextPercent(
+function formatCompactTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
+
+function estimateContextUsage(
   view: TranscriptView,
   models: readonly ModelInfo[],
-): number | undefined {
+): { pct: number; window: number } | undefined {
   const agent = view.docs["pi.agent"] as AgentState | undefined;
   const currentModel = agent?.model
     ? models.find((m) => m.provider === agent.model?.provider && m.id === agent.model?.modelId)
@@ -348,11 +407,10 @@ function estimateContextPercent(
   const ctxWindow = currentModel?.contextWindow;
   if (!ctxWindow || ctxWindow <= 0) return undefined;
 
-  // Find the most recent assistant message with usage in the active transcript.
   for (let i = view.items.length - 1; i >= 0; i--) {
     const item = view.items[i];
     if (item?.kind !== "entry") continue;
-    if (item.entry.kind === "pi.reset") break;
+    if (ResetEntry.is(item.entry)) break;
     const model = (item.entry as { model?: readonly Record<string, unknown>[] }).model;
     if (!Array.isArray(model)) continue;
     for (let j = model.length - 1; j >= 0; j--) {
@@ -366,7 +424,7 @@ function estimateContextPercent(
         usage.totalTokens ??
         (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
       if (used > 0) {
-        return Math.min(100, Math.round((used / ctxWindow) * 100));
+        return { pct: Math.min(100, (used / ctxWindow) * 100), window: ctxWindow };
       }
     }
   }
@@ -390,42 +448,58 @@ function buildInboxText(inbox: InboxState | undefined): string {
   return lines.join("\n");
 }
 
-function buildFooter(
+function buildFooterParts(
   view: TranscriptView,
   models: readonly ModelInfo[],
-  busy: boolean,
   statusMsg?: string,
   statusKind: "info" | "error" = "info",
-): string {
+): { cwd: string; left: string; right: string } {
   const agent = view.docs["pi.agent"] as AgentState | undefined;
   const usage = view.docs["pi.usage"] as UsageState | undefined;
   const live = view.docs["pi.live"] as LiveState | undefined;
 
-  const model = agent?.model ? `${agent.model.provider}/${agent.model.modelId}` : "unknown";
-  const thinking = agent?.thinkingLevel && agent.thinkingLevel !== "off" ? ` [${agent.thinkingLevel}]` : "";
-  const state = busy ? palette.yellow("● working") : palette.green("● idle");
+  const cwd = palette.dim(agent?.cwd ?? "");
 
-  const ctxPct = estimateContextPercent(view, models);
-  const ctxPart =
-    ctxPct !== undefined
-      ? `  ${ctxPct >= 80 ? palette.red(`ctx ${ctxPct}%`) : palette.dim(`ctx ${ctxPct}%`)}`
-      : "";
+  let inputTok = 0;
+  let outputTok = 0;
+  let cacheReadTok = 0;
+  if (usage?.models) {
+    for (const u of Object.values(usage.models)) {
+      inputTok += u.input ?? 0;
+      outputTok += u.output ?? 0;
+      cacheReadTok += u.cacheRead ?? 0;
+    }
+  }
 
-  const tokens = usage?.models
-    ? Object.values(usage.models).reduce((sum, u) => sum + (u.totalTokens ?? 0), 0)
-    : 0;
-  const tokenPart = tokens > 0 ? `  ${palette.dim(`${tokens.toLocaleString()} tok`)}` : "";
+  const stats: string[] = [];
+  if (inputTok > 0 || outputTok > 0) {
+    stats.push(`↑${formatCompactTokens(inputTok)} ↓${formatCompactTokens(outputTok)}`);
+  }
+  if (cacheReadTok > 0) {
+    stats.push(`R${formatCompactTokens(cacheReadTok)}`);
+  }
 
-  const compacting =
-    Array.isArray(live?.compactions) && live.compactions.length > 0
-      ? `  ${palette.yellow("⟳ compacting")}`
-      : "";
+  const ctx = estimateContextUsage(view, models);
+  if (ctx) {
+    const ctxText = `${ctx.pct.toFixed(1)}%/${formatCompactTokens(ctx.window)}`;
+    stats.push(ctx.pct >= 80 ? palette.red(ctxText) : ctxText);
+  }
 
-  const msgPart = statusMsg
-    ? `  ${statusKind === "error" ? palette.red(statusMsg) : palette.cyan(statusMsg)}`
-    : `  ${palette.dim("/hotkeys")}`;
+  if (Array.isArray(live?.compactions) && live.compactions.length > 0) {
+    stats.push(palette.yellow("compacting…"));
+  }
 
-  return ` ${state}  ${palette.blue(model)}${palette.dim(thinking)}${ctxPart}${tokenPart}${compacting}${msgPart}`;
+  if (statusMsg) {
+    stats.push(statusKind === "error" ? palette.red(statusMsg) : palette.cyan(statusMsg));
+  }
+
+  const left = palette.dim(stats.join("  "));
+
+  const modelId = agent?.model?.modelId ?? "unknown";
+  const thinking = agent?.thinkingLevel && agent.thinkingLevel !== "off" ? ` • ${agent.thinkingLevel}` : "";
+  const right = `${palette.dim(`${modelId}${thinking}`)} `;
+
+  return { cwd, left, right };
 }
 
 const SLASH_COMMANDS: SlashCommand[] = [
@@ -718,16 +792,30 @@ export async function runTui(client: BortClient): Promise<void> {
     scrollbarThumbStyle: palette.muted,
   });
 
+  const statusContainer = new Container();
+  const loader = new Loader(tui, palette.ember, palette.muted, "Working…");
+  loader.stop();
+  let loaderActive = false;
+
   const inboxContainer = new Container();
   const editor = new Editor(tui, editorTheme, { paddingX: 1 });
   editor.setAutocompleteProvider(new CombinedAutocompleteProvider(SLASH_COMMANDS, process.cwd(), null));
-  const footer = new Text("", 0, 0);
+
+  const footerCwd = new Text("", 1, 0);
+  const footerLeft = new Text("", 1, 0);
+  const footerRight = new Text("", 0, 0);
+  const footerBottom = new Container();
+  const footer = new VStack([
+    { component: footerCwd, basis: 1 },
+    { component: footerBottom, basis: 1 },
+  ]);
 
   const layout = new VStack([
     { component: scrollView, grow: 1, basis: 0 },
+    { component: statusContainer, basis: "auto" },
     { component: inboxContainer, basis: "auto" },
     { component: editor, basis: "auto" },
-    { component: footer, basis: 1 },
+    { component: footer, basis: 2 },
   ]);
 
   tui.setLayoutRoot(layout);
@@ -737,11 +825,25 @@ export async function runTui(client: BortClient): Promise<void> {
   let statusKind: "info" | "error" = "info";
   let localNotice: string | undefined;
   let toolsExpanded = false;
-  let thinkingExpanded = false;
+  let thinkingExpanded = true;
 
   const setStatus = (msg: string | undefined, kind: "info" | "error" = "info") => {
     statusMsg = msg;
     statusKind = kind;
+  };
+
+  const updateFooter = (view: TranscriptView) => {
+    const parts = buildFooterParts(view, client.getModels(), statusMsg, statusKind);
+    footerCwd.setText(parts.cwd);
+    footerLeft.setText(parts.left);
+    footerRight.setText(parts.right);
+    footerBottom.clear();
+    footerBottom.addChild(
+      new HStack([
+        { component: footerLeft, grow: 1, basis: 0 },
+        { component: footerRight, basis: Math.max(1, visibleWidth(parts.right)) },
+      ]),
+    );
   };
 
   const renderLiveNestedTools = (
@@ -752,19 +854,19 @@ export async function runTui(client: BortClient): Promise<void> {
     if (!Array.isArray(nestedTools)) return;
     const children = nestedTools.filter((nt) => nt.parentCallId === parentCallId);
     for (const child of children) {
-      const summary = formatToolCallArgs(child.name, child.arguments, toolsExpanded);
+      const header = formatToolHeader(child.name, child.arguments, toolsExpanded);
       const statusLabel = child.summary
         ? child.summary.isError
           ? palette.red("error")
           : palette.green("done")
         : palette.yellow(`${child.status}…`);
-      const line = `  ↳ ${palette.cyan(child.name)}${summary ? ` ${palette.dim(summary)}` : ""} (${statusLabel})`;
-      target.addChild(new Text(line, 1, 0));
+      target.addChild(new Text(`  ↳ ${header} ${palette.dim(`(${statusLabel})`)}`, 1, 0));
     }
   };
 
   const syncView = (view: TranscriptView) => {
-    const opts: RenderOptions = { toolsExpanded, thinkingExpanded };
+    const toolCalls = collectToolCalls(view);
+    const opts: RenderOptions = { toolsExpanded, thinkingExpanded, toolCalls };
     transcript.clear();
 
     if (view.items.length === 0) {
@@ -775,12 +877,12 @@ export async function runTui(client: BortClient): Promise<void> {
       for (const item of view.items) {
         if (item.kind === "earlier") {
           transcript.addChild(
-            new Text(palette.dim("↑ Earlier messages available (run /earlier or press PageUp to load)"), 1, 0),
+            new Text(palette.dim("↑ Earlier messages available (PageUp or /earlier)"), 1, 0),
           );
           transcript.addChild(new Spacer(1));
         } else if (item.kind === "gap") {
           transcript.addChild(
-            new Text(palette.dim("… missed messages while disconnected (run /earlier to fill) …"), 1, 0),
+            new Text(palette.dim("… missed messages while disconnected (/earlier to fill) …"), 1, 0),
           );
           transcript.addChild(new Spacer(1));
         } else {
@@ -791,20 +893,26 @@ export async function runTui(client: BortClient): Promise<void> {
 
     const live = view.docs["pi.live"] as LiveState | undefined;
 
-    // Live streaming assistant partial (thinking + text + toolCalls)
+    // Live streaming assistant partial (thinking + text)
     const partialMsg = live?.generation?.message as { content?: unknown } | undefined;
     if (partialMsg?.content) {
       renderAssistantContent(partialMsg.content, transcript, opts);
     }
 
-    // Live running tools + nested calls (e.g., codemode)
+    // Live running tools + nested calls (e.g., codemode) as unified padded cards
     if (Array.isArray(live?.tools)) {
       for (const tool of live.tools) {
-        const header = bold(palette.yellow(`⚙ ${tool.name} (${tool.status}…)`));
+        if (tool.status === "done") continue;
+        const call = toolCalls.get(tool.callId);
+        const sections: string[] = [
+          `${formatToolHeader(tool.name, call?.arguments, toolsExpanded)}  ${palette.yellow(`(${tool.status}…)`)}`,
+        ];
         const out = tool.output?.trim();
-        const body = out ? `\n${palette.muted(out.slice(-400))}` : "";
-        const box = new Box(1, 0, palette.toolPendingBg);
-        box.addChild(new Text(`${header}${body}`, 0, 0));
+        if (out) {
+          sections.push(palette.muted(out.slice(-400)));
+        }
+        const box = new Box(1, 1, palette.toolPendingBg);
+        box.addChild(new Text(sections.join("\n\n"), 0, 0));
         transcript.addChild(box);
         renderLiveNestedTools(live.nestedTools, tool.callId, transcript);
         transcript.addChild(new Spacer(1));
@@ -830,12 +938,29 @@ export async function runTui(client: BortClient): Promise<void> {
       );
     }
 
-    // Local notice (output of /hotkeys, /model list, etc.)
+    // Local notice (output of /hotkeys, etc.)
     if (localNotice) {
-      const box = new Box(1, 0, palette.noticeBg);
+      const box = new Box(1, 1, palette.noticeBg);
       box.addChild(new Text(localNotice, 0, 0));
       transcript.addChild(box);
       transcript.addChild(new Spacer(1));
+    }
+
+    // Animated Loader above editor when working or compacting
+    const compacting = Array.isArray(live?.compactions) && live.compactions.length > 0;
+    const busy = client.isBusy();
+    if (busy || compacting) {
+      loader.setMessage(busy ? "Working…" : "Compacting…");
+      if (!loaderActive) {
+        statusContainer.clear();
+        statusContainer.addChild(loader);
+        loader.start();
+        loaderActive = true;
+      }
+    } else if (loaderActive) {
+      loader.stop();
+      statusContainer.clear();
+      loaderActive = false;
     }
 
     // Queued inbox items pinned above editor
@@ -847,7 +972,7 @@ export async function runTui(client: BortClient): Promise<void> {
       inboxContainer.addChild(box);
     }
 
-    footer.setText(buildFooter(view, client.getModels(), client.isBusy(), statusMsg, statusKind));
+    updateFooter(view);
     tui.requestRender();
   };
 
@@ -1052,6 +1177,7 @@ export async function runTui(client: BortClient): Promise<void> {
     const detach = () => {
       if (done) return;
       done = true;
+      loader.stop();
       unsubView();
       unsubErr();
       unsubClose();
@@ -1063,9 +1189,7 @@ export async function runTui(client: BortClient): Promise<void> {
     const unsubView = client.subscribeTranscript((view) => syncView(view));
     const unsubErr = client.onError((msg) => {
       setStatus(msg, "error");
-      footer.setText(
-        buildFooter(client.getTranscript(), client.getModels(), client.isBusy(), statusMsg, statusKind),
-      );
+      updateFooter(client.getTranscript());
       tui.requestRender();
     });
     const unsubClose = client.onClose(() => {
