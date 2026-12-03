@@ -11,14 +11,20 @@ import type {
 import {
   Box,
   CombinedAutocompleteProvider,
+  type Component,
   Container,
   Editor,
   type EditorTheme,
+  type Focusable,
+  fuzzyFilter,
+  Input,
   Markdown,
   type MarkdownTheme,
   matchesKey,
   ProcessTerminal,
   ScrollView,
+  type SelectItem,
+  SelectList,
   type SlashCommand,
   Spacer,
   Text,
@@ -416,11 +422,9 @@ function buildFooter(
 
   const msgPart = statusMsg
     ? `  ${statusKind === "error" ? palette.red(statusMsg) : palette.cyan(statusMsg)}`
-    : "";
+    : `  ${palette.dim("/hotkeys")}`;
 
-  const hints = palette.dim("Enter send/steer · Alt+Enter follow-up · ^O tools · ^T thinking · /hotkeys");
-
-  return ` ${state}  ${palette.blue(model)}${palette.dim(thinking)}${ctxPart}${tokenPart}${compacting}${msgPart}  ${hints}`;
+  return ` ${state}  ${palette.blue(model)}${palette.dim(thinking)}${ctxPart}${tokenPart}${compacting}${msgPart}`;
 }
 
 const SLASH_COMMANDS: SlashCommand[] = [
@@ -439,6 +443,7 @@ const HOTKEYS_HELP = [
   `  ${palette.cyan("Alt+Enter")}     Queue follow-up message while busy`,
   `  ${palette.cyan("Shift+Enter")}   Insert newline (or Ctrl+J)`,
   `  ${palette.cyan("Esc")}           Abort active run or manual compaction`,
+  `  ${palette.cyan("Ctrl+L")}        Open interactive model picker`,
   `  ${palette.cyan("Ctrl+O")}        Expand / collapse tool output & diffs`,
   `  ${palette.cyan("Ctrl+T")}        Expand / collapse thinking blocks`,
   `  ${palette.cyan("Shift+Tab")}     Cycle thinking level`,
@@ -448,6 +453,129 @@ const HOTKEYS_HELP = [
   bold(palette.bright("Slash commands")),
   ...SLASH_COMMANDS.map((c) => `  ${palette.cyan(`/${c.name.padEnd(11)}`)} ${palette.muted(c.description ?? "")}`),
 ].join("\n");
+
+class ModelPickerOverlay implements Component, Focusable {
+  readonly capturesViewportInput = true;
+  readonly #allModels: readonly ModelInfo[];
+  readonly #currentId: string | undefined;
+  readonly #input: Input;
+  readonly #box: Box;
+  readonly #listContainer: Container;
+  #list: SelectList;
+  #focused = false;
+  readonly #onSelect: (model: ModelInfo) => void;
+  readonly #onCancel: () => void;
+
+  constructor(
+    models: readonly ModelInfo[],
+    currentId: string | undefined,
+    onSelect: (model: ModelInfo) => void,
+    onCancel: () => void,
+  ) {
+    this.#allModels = models;
+    this.#currentId = currentId;
+    this.#onSelect = onSelect;
+    this.#onCancel = onCancel;
+
+    this.#input = new Input({
+      prompt: palette.ember("❯ "),
+      placeholder: "Type to filter models…",
+      placeholderStyle: palette.dim,
+    });
+    this.#listContainer = new Container();
+    this.#list = this.#buildList(models, true);
+    this.#listContainer.addChild(this.#list);
+
+    this.#box = new Box(1, 1, palette.noticeBg);
+    this.#box.addChild(
+      new Text(
+        `${bold(palette.bright("Select model"))}  ${palette.dim("↑↓ navigate · Enter select · Esc cancel")}`,
+        0,
+        0,
+      ),
+    );
+    this.#box.addChild(new Spacer(1));
+    this.#box.addChild(this.#input);
+    this.#box.addChild(new Spacer(1));
+    this.#box.addChild(this.#listContainer);
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+    this.#input.focused = value;
+  }
+
+  #buildList(models: readonly ModelInfo[], preselectCurrent: boolean): SelectList {
+    const items: SelectItem[] = models.map((m) => {
+      const ctx = `${Math.round(m.contextWindow / 1000)}k`;
+      const reason = m.reasoning ? " · reasoning" : "";
+      const active = m.id === this.#currentId ? " ●" : "";
+      return {
+        value: `${m.provider}/${m.id}`,
+        label: `${m.id}${active}`,
+        description: `${m.provider} · ${ctx}${reason}`,
+      };
+    });
+    const list = new SelectList(items, 12, editorTheme.selectList);
+    if (preselectCurrent) {
+      const currentIdx = models.findIndex((m) => m.id === this.#currentId);
+      if (currentIdx >= 0) {
+        list.setSelectedIndex(currentIdx);
+      }
+    }
+    list.onSelect = (item) => {
+      const chosen = this.#allModels.find((m) => `${m.provider}/${m.id}` === item.value);
+      if (chosen) {
+        this.#onSelect(chosen);
+      }
+    };
+    list.onCancel = () => {
+      this.#onCancel();
+    };
+    return list;
+  }
+
+  #applyFilter(): void {
+    const query = this.#input.getValue().trim();
+    const filtered = query
+      ? fuzzyFilter(this.#allModels as ModelInfo[], query, (m) => `${m.id} ${m.provider} ${m.name}`)
+      : this.#allModels;
+    this.#listContainer.clear();
+    this.#list = this.#buildList(filtered, query.length === 0);
+    this.#listContainer.addChild(this.#list);
+  }
+
+  handleInput(data: string): void {
+    if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
+      this.#onCancel();
+      return;
+    }
+    if (
+      matchesKey(data, "up") ||
+      matchesKey(data, "down") ||
+      matchesKey(data, "pageUp") ||
+      matchesKey(data, "pageDown") ||
+      matchesKey(data, "enter")
+    ) {
+      this.#list.handleInput(data);
+      return;
+    }
+    this.#input.handleInput(data);
+    this.#applyFilter();
+  }
+
+  invalidate(): void {
+    this.#box.invalidate();
+  }
+
+  render(width: number): string[] {
+    return [...this.#box.render(width)];
+  }
+}
 
 /**
  * Pi TUI client plugged into BortClient.
@@ -600,6 +728,44 @@ export async function runTui(client: BortClient): Promise<void> {
     tui.requestRender();
   };
 
+  const openModelPicker = async () => {
+    const models = await client.listModels();
+    if (models.length === 0) {
+      setStatus("no models available", "error");
+      syncView(client.getTranscript());
+      return;
+    }
+    const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+    const currentId = agent?.model?.modelId;
+    const overlay = new ModelPickerOverlay(
+      models,
+      currentId,
+      (chosen) => {
+        tui.hideOverlay();
+        void client
+          .configure({ model: { provider: chosen.provider, modelId: chosen.id } })
+          .then(() => {
+            setStatus(`model → ${chosen.provider}/${chosen.id}`, "info");
+            syncView(client.getTranscript());
+          })
+          .catch((err: unknown) => {
+            setStatus(err instanceof Error ? err.message : String(err), "error");
+            syncView(client.getTranscript());
+          });
+      },
+      () => {
+        tui.hideOverlay();
+        tui.requestRender();
+      },
+    );
+    tui.showOverlay(overlay, {
+      width: "80%",
+      maxHeight: "75%",
+      anchor: "center",
+    });
+    tui.requestRender();
+  };
+
   const handleSlashCommand = async (raw: string): Promise<boolean> => {
     if (!raw.startsWith("/")) return false;
     const spaceIdx = raw.indexOf(" ");
@@ -616,20 +782,7 @@ export async function runTui(client: BortClient): Promise<void> {
 
     if (cmd === "model") {
       if (!arg) {
-        const models = await client.listModels();
-        const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
-        const currentId = agent?.model?.modelId;
-        const lines = [
-          bold(palette.bright("Available models (/model <id> to switch):")),
-          ...models.map((m) => {
-            const marker = m.id === currentId ? palette.ember("● ") : "  ";
-            const ctx = `${Math.round(m.contextWindow / 1000)}k`;
-            const reason = m.reasoning ? " · reasoning" : "";
-            return `${marker}${palette.cyan(m.id)} ${palette.dim(`(${m.provider}, ${ctx}${reason})`)}`;
-          }),
-        ];
-        localNotice = lines.join("\n");
-        syncView(client.getTranscript());
+        await openModelPicker();
         return true;
       }
       const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
@@ -752,6 +905,16 @@ export async function runTui(client: BortClient): Promise<void> {
     });
 
     tui.addInputListener((data) => {
+      if (tui.hasOverlay()) {
+        return undefined;
+      }
+      if (matchesKey(data, "ctrl+l")) {
+        void openModelPicker().catch((err: unknown) => {
+          setStatus(err instanceof Error ? err.message : String(err), "error");
+          syncView(client.getTranscript());
+        });
+        return { consume: true };
+      }
       if (matchesKey(data, "ctrl+c")) {
         if (editor.getText().length > 0) {
           editor.setText("");
