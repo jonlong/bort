@@ -113,7 +113,7 @@ const THINKING_CYCLE: readonly ModelThinkingLevel[] = [
   "xhigh",
 ];
 
-const VALID_THINKING_LEVELS = new Set<string>([
+const THINKING_LEVELS: readonly ModelThinkingLevel[] = [
   "off",
   "minimal",
   "low",
@@ -121,7 +121,19 @@ const VALID_THINKING_LEVELS = new Set<string>([
   "high",
   "xhigh",
   "max",
-]);
+];
+
+const THINKING_DESCRIPTIONS: Record<ModelThinkingLevel, string> = {
+  off: "No reasoning",
+  minimal: "Very brief reasoning (~1k tokens)",
+  low: "Light reasoning (~2k tokens)",
+  medium: "Moderate reasoning (~8k tokens)",
+  high: "Deep reasoning (~16k tokens)",
+  xhigh: "Extra-high reasoning (~32k tokens)",
+  max: "Maximum reasoning",
+};
+
+const VALID_THINKING_LEVELS = new Set<string>(THINKING_LEVELS);
 
 interface RenderOptions {
   readonly toolsExpanded: boolean;
@@ -577,6 +589,125 @@ class ModelPickerOverlay implements Component, Focusable {
   }
 }
 
+class ThinkingPickerOverlay implements Component, Focusable {
+  readonly capturesViewportInput = true;
+  readonly #currentLevel: ModelThinkingLevel;
+  readonly #input: Input;
+  readonly #box: Box;
+  readonly #listContainer: Container;
+  #list: SelectList;
+  #focused = false;
+  readonly #onSelect: (level: ModelThinkingLevel) => void;
+  readonly #onCancel: () => void;
+
+  constructor(
+    currentLevel: ModelThinkingLevel,
+    onSelect: (level: ModelThinkingLevel) => void,
+    onCancel: () => void,
+  ) {
+    this.#currentLevel = currentLevel;
+    this.#onSelect = onSelect;
+    this.#onCancel = onCancel;
+
+    this.#input = new Input({
+      prompt: palette.ember("❯ "),
+      placeholder: "Type to filter levels…",
+      placeholderStyle: palette.dim,
+    });
+    this.#listContainer = new Container();
+    this.#list = this.#buildList(THINKING_LEVELS, true);
+    this.#listContainer.addChild(this.#list);
+
+    this.#box = new Box(1, 1, palette.noticeBg);
+    this.#box.addChild(
+      new Text(
+        `${bold(palette.bright("Thinking level"))}  ${palette.dim("↑↓ navigate · Enter select · Esc cancel")}`,
+        0,
+        0,
+      ),
+    );
+    this.#box.addChild(new Spacer(1));
+    this.#box.addChild(this.#input);
+    this.#box.addChild(new Spacer(1));
+    this.#box.addChild(this.#listContainer);
+  }
+
+  get focused(): boolean {
+    return this.#focused;
+  }
+
+  set focused(value: boolean) {
+    this.#focused = value;
+    this.#input.focused = value;
+  }
+
+  #buildList(levels: readonly ModelThinkingLevel[], preselectCurrent: boolean): SelectList {
+    const items: SelectItem[] = levels.map((level) => ({
+      value: level,
+      label: `${level}${level === this.#currentLevel ? " ●" : ""}`,
+      description: THINKING_DESCRIPTIONS[level],
+    }));
+    const list = new SelectList(items, 8, editorTheme.selectList, {
+      minPrimaryColumnWidth: 12,
+      maxPrimaryColumnWidth: 20,
+    });
+    if (preselectCurrent) {
+      const currentIdx = levels.indexOf(this.#currentLevel);
+      if (currentIdx >= 0) {
+        list.setSelectedIndex(currentIdx);
+      }
+    }
+    list.onSelect = (item) => {
+      this.#onSelect(item.value as ModelThinkingLevel);
+    };
+    list.onCancel = () => {
+      this.#onCancel();
+    };
+    return list;
+  }
+
+  #applyFilter(): void {
+    const query = this.#input.getValue().trim();
+    const filtered = query
+      ? fuzzyFilter(
+          [...THINKING_LEVELS],
+          query,
+          (level) => `${level} ${THINKING_DESCRIPTIONS[level]}`,
+        )
+      : THINKING_LEVELS;
+    this.#listContainer.clear();
+    this.#list = this.#buildList(filtered, query.length === 0);
+    this.#listContainer.addChild(this.#list);
+  }
+
+  handleInput(data: string): void {
+    if (matchesKey(data, "escape") || matchesKey(data, "ctrl+c")) {
+      this.#onCancel();
+      return;
+    }
+    if (
+      matchesKey(data, "up") ||
+      matchesKey(data, "down") ||
+      matchesKey(data, "pageUp") ||
+      matchesKey(data, "pageDown") ||
+      matchesKey(data, "enter")
+    ) {
+      this.#list.handleInput(data);
+      return;
+    }
+    this.#input.handleInput(data);
+    this.#applyFilter();
+  }
+
+  invalidate(): void {
+    this.#box.invalidate();
+  }
+
+  render(width: number): string[] {
+    return [...this.#box.render(width)];
+  }
+}
+
 /**
  * Pi TUI client plugged into BortClient.
  * Knows nothing about sockets or Pi Durable wire deltas—purely renders
@@ -766,6 +897,37 @@ export async function runTui(client: BortClient): Promise<void> {
     tui.requestRender();
   };
 
+  const openThinkingPicker = () => {
+    const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+    const currentLevel: ModelThinkingLevel = agent?.thinkingLevel ?? "off";
+    const overlay = new ThinkingPickerOverlay(
+      currentLevel,
+      (chosen) => {
+        tui.hideOverlay();
+        void client
+          .configure({ thinkingLevel: chosen })
+          .then(() => {
+            setStatus(`thinking → ${chosen}`, "info");
+            syncView(client.getTranscript());
+          })
+          .catch((err: unknown) => {
+            setStatus(err instanceof Error ? err.message : String(err), "error");
+            syncView(client.getTranscript());
+          });
+      },
+      () => {
+        tui.hideOverlay();
+        tui.requestRender();
+      },
+    );
+    tui.showOverlay(overlay, {
+      width: "70%",
+      maxHeight: "60%",
+      anchor: "center",
+    });
+    tui.requestRender();
+  };
+
   const handleSlashCommand = async (raw: string): Promise<boolean> => {
     if (!raw.startsWith("/")) return false;
     const spaceIdx = raw.indexOf(" ");
@@ -800,9 +962,7 @@ export async function runTui(client: BortClient): Promise<void> {
 
     if (cmd === "thinking") {
       if (!arg) {
-        const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
-        setStatus(`thinking: ${agent?.thinkingLevel ?? "off"}`, "info");
-        syncView(client.getTranscript());
+        openThinkingPicker();
         return true;
       }
       const level = arg.toLowerCase();
