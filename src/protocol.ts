@@ -1,5 +1,23 @@
 import type { Op } from "@earendil-works/chord/delta";
-import type { ConversationView } from "@earendil-works/pi-durable";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type {
+  ConversationView,
+  Cursor,
+  EntryQuery,
+  EntryRecord,
+  ModelRef,
+  Page,
+} from "@earendil-works/pi-durable";
+
+export interface ModelInfo {
+  readonly provider: string;
+  readonly id: string;
+  readonly name: string;
+  readonly contextWindow: number;
+  readonly reasoning: boolean;
+}
+
+export type EntriesQuery = Omit<EntryQuery, "conversationId">;
 
 export type ClientMessage =
   | {
@@ -10,12 +28,43 @@ export type ClientMessage =
     }
   | {
       readonly type: "abort";
+    }
+  | {
+      readonly type: "configure";
+      readonly model?: ModelRef;
+      readonly thinkingLevel?: ModelThinkingLevel | null;
+      readonly requestId: string;
+    }
+  | {
+      readonly type: "compact";
+      readonly instructions?: string;
+      readonly requestId: string;
+    }
+  | {
+      readonly type: "reset";
+      readonly handoff?: string;
+      readonly requestId: string;
+    }
+  | {
+      readonly type: "continue";
+      readonly requestId: string;
+    }
+  | {
+      readonly type: "entries";
+      readonly query: EntriesQuery;
+      readonly limit: number;
+      readonly requestId: string;
+    }
+  | {
+      readonly type: "list_models";
+      readonly requestId: string;
     };
 
 export type ServerMessage =
   | {
       readonly type: "snapshot";
       readonly view: ConversationView;
+      readonly models?: readonly ModelInfo[];
     }
   | {
       readonly type: "ops";
@@ -24,6 +73,16 @@ export type ServerMessage =
   | {
       readonly type: "ack";
       readonly requestId: string;
+    }
+  | {
+      readonly type: "entries_result";
+      readonly requestId: string;
+      readonly page: Page<EntryRecord, Cursor>;
+    }
+  | {
+      readonly type: "models_result";
+      readonly requestId: string;
+      readonly models: readonly ModelInfo[];
     }
   | {
       readonly type: "error";

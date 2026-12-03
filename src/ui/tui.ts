@@ -1,6 +1,16 @@
-import type { AgentState, ConversationView, EntryRecord, LiveState, UsageState } from "@earendil-works/pi-durable";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type {
+  AgentState,
+  EntryRecord,
+  InboxState,
+  LiveState,
+  NestedToolSlot,
+  TranscriptView,
+  UsageState,
+} from "@earendil-works/pi-durable";
 import {
   Box,
+  CombinedAutocompleteProvider,
   Container,
   Editor,
   type EditorTheme,
@@ -9,12 +19,14 @@ import {
   matchesKey,
   ProcessTerminal,
   ScrollView,
+  type SlashCommand,
   Spacer,
   Text,
   TuiAltScreen,
   VStack,
 } from "@earendil-works/pi-tui";
 import type { BortClient } from "../client.js";
+import type { ModelInfo } from "../protocol.js";
 
 // Cinder Peak palette (24-bit ANSI helpers)
 const fg = (hex: string) => {
@@ -50,9 +62,12 @@ const palette = {
   blue: fg("#9188C4"),
   cyan: fg("#8FB2A8"),
   userBg: bg("#2E1C1E"),
+  thinkingBg: bg("#1E1A22"),
   toolPendingBg: bg("#231A1B"),
   toolSuccessBg: bg("#20261D"),
   toolErrorBg: bg("#301A19"),
+  noticeBg: bg("#241F22"),
+  inboxBg: bg("#261E1B"),
 };
 
 const markdownTheme: MarkdownTheme = {
@@ -83,7 +98,31 @@ const editorTheme: EditorTheme = {
   },
 };
 
-function extractTextFromContent(content: unknown): string {
+const THINKING_CYCLE: readonly ModelThinkingLevel[] = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+];
+
+const VALID_THINKING_LEVELS = new Set<string>([
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+
+interface RenderOptions {
+  readonly toolsExpanded: boolean;
+  readonly thinkingExpanded: boolean;
+}
+
+function extractPlainText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
@@ -92,72 +131,328 @@ function extractTextFromContent(content: unknown): string {
     const record = part as Record<string, unknown>;
     if (record.type === "text" && typeof record.text === "string") {
       parts.push(record.text);
-    } else if (record.type === "toolCall" && typeof record.name === "string") {
-      parts.push(`\n\`[tool:${record.name}]\``);
     }
   }
   return parts.join("");
 }
 
-function liveText(live: LiveState | undefined): string {
-  const msg = live?.generation?.message as { content?: unknown } | undefined;
-  if (!msg) return "";
-  return extractTextFromContent(msg.content);
+function formatToolCallArgs(name: string, rawArgs: unknown, expanded: boolean): string {
+  const args = rawArgs && typeof rawArgs === "object" ? (rawArgs as Record<string, unknown>) : {};
+  if (name === "bash" && typeof args.command === "string") {
+    const cmd = args.command.trim();
+    if (!expanded && cmd.length > 140) {
+      return `$ ${cmd.slice(0, 140)}…`;
+    }
+    return `$ ${cmd}`;
+  }
+  if (name === "read" && typeof args.path === "string") {
+    const range: string[] = [];
+    if (typeof args.offset === "number") range.push(`offset=${args.offset}`);
+    if (typeof args.limit === "number") range.push(`limit=${args.limit}`);
+    return range.length > 0 ? `${args.path} (${range.join(", ")})` : args.path;
+  }
+  if (name === "write" && typeof args.path === "string") {
+    const lines = typeof args.content === "string" ? args.content.split("\n").length : 0;
+    return `${args.path} (${lines} lines)`;
+  }
+  if (name === "edit" && typeof args.path === "string") {
+    const count = Array.isArray(args.edits) ? args.edits.length : 1;
+    return `${args.path} (${count} edit${count === 1 ? "" : "s"})`;
+  }
+  if (name === "codemode" && typeof args.code === "string") {
+    const code = args.code.trim();
+    if (expanded) return code;
+    const firstLine = code.split("\n")[0] ?? "";
+    const lineCount = code.split("\n").length;
+    return lineCount > 1 ? `${firstLine.slice(0, 100)}… (${lineCount} lines)` : firstLine.slice(0, 120);
+  }
+  const serialized = JSON.stringify(args);
+  if (!serialized || serialized === "{}") return "";
+  if (!expanded && serialized.length > 120) {
+    return `${serialized.slice(0, 120)}…`;
+  }
+  return serialized;
 }
 
-function buildFooter(view: ConversationView, busy: boolean, statusMsg?: string): string {
-  const agent = view.docs["pi.agent"] as AgentState | undefined;
-  const usage = view.docs["pi.usage"] as UsageState | undefined;
-
-  const model = agent?.model ? `${agent.model.provider}/${agent.model.modelId}` : "unknown";
-  const state = busy ? palette.yellow("● working") : palette.green("● idle");
-
-  const tokens = usage?.models
-    ? Object.values(usage.models).reduce((sum, u) => sum + (u.totalTokens ?? 0), 0)
-    : 0;
-  const tokenPart = tokens > 0 ? `  ${palette.dim(`${tokens.toLocaleString()} tok`)}` : "";
-  const msgPart = statusMsg ? `  ${palette.red(statusMsg)}` : "";
-  const hints = palette.dim("Enter send · Esc abort · ^C detach");
-
-  return ` ${state}  ${palette.blue(model)}${tokenPart}${msgPart}  ${hints}`;
+function renderDiffText(diff: string, expanded: boolean): string {
+  const rawLines = diff.split("\n");
+  const maxLines = expanded ? rawLines.length : 16;
+  const shown = rawLines.slice(0, maxLines).map((line) => {
+    if (line.startsWith("+") || /^\s*\d*\s*\+/.test(line)) {
+      return palette.green(line);
+    }
+    if (line.startsWith("-") || /^\s*\d*\s*-/.test(line)) {
+      return palette.red(line);
+    }
+    return palette.dim(line);
+  });
+  if (!expanded && rawLines.length > maxLines) {
+    shown.push(palette.dim(`… (${rawLines.length - maxLines} more diff lines · ^O expand)`));
+  }
+  return shown.join("\n");
 }
 
-function renderEntryComponents(entry: EntryRecord, target: Container): void {
+function formatCollapsedOutput(text: string, expanded: boolean, maxLines = 8, maxChars = 600): string {
+  if (expanded) return text;
+  const lines = text.split("\n");
+  if (lines.length <= maxLines && text.length <= maxChars) {
+    return text;
+  }
+  let preview = lines.slice(0, maxLines).join("\n");
+  if (preview.length > maxChars) {
+    preview = `${preview.slice(0, maxChars)}…`;
+  }
+  const remaining = Math.max(0, lines.length - maxLines);
+  const suffix =
+    remaining > 0
+      ? `\n… (${remaining} more line${remaining === 1 ? "" : "s"} · ^O expand)`
+      : "\n… (truncated · ^O expand)";
+  return `${preview}${palette.dim(suffix)}`;
+}
+
+function renderThinkingBlock(thinking: string, target: Container, expanded: boolean): void {
+  const trimmed = thinking.trim();
+  if (!trimmed) return;
+  const box = new Box(1, 0, palette.thinkingBg);
+  if (!expanded) {
+    const lines = trimmed.split("\n").length;
+    box.addChild(
+      new Text(
+        palette.dim(`▸ thinking (${lines} line${lines === 1 ? "" : "s"} · ^T expand)`),
+        0,
+        0,
+      ),
+    );
+  } else {
+    box.addChild(
+      new Text(`${palette.dim("▾ thinking")}\n${italic(palette.muted(trimmed))}`, 0, 0),
+    );
+  }
+  target.addChild(box);
+  target.addChild(new Spacer(1));
+}
+
+function renderAssistantContent(content: unknown, target: Container, opts: RenderOptions): void {
+  if (typeof content === "string") {
+    const trimmed = content.trim();
+    if (trimmed) {
+      target.addChild(new Markdown(trimmed, 1, 0, markdownTheme, { color: palette.text }));
+      target.addChild(new Spacer(1));
+    }
+    return;
+  }
+  if (!Array.isArray(content)) return;
+
+  for (const part of content) {
+    if (!part || typeof part !== "object") continue;
+    const record = part as Record<string, unknown>;
+    if (record.type === "thinking" && typeof record.thinking === "string") {
+      renderThinkingBlock(record.thinking, target, opts.thinkingExpanded);
+    } else if (record.type === "text" && typeof record.text === "string") {
+      const trimmed = record.text.trim();
+      if (trimmed) {
+        target.addChild(new Markdown(trimmed, 1, 0, markdownTheme, { color: palette.text }));
+        target.addChild(new Spacer(1));
+      }
+    } else if (record.type === "toolCall" && typeof record.name === "string") {
+      const summary = formatToolCallArgs(record.name, record.arguments, opts.toolsExpanded);
+      const header = `${bold(palette.cyan(`⚙ ${record.name}`))}${summary ? `  ${palette.muted(summary)}` : ""}`;
+      target.addChild(new Text(header, 1, 0));
+    }
+  }
+}
+
+function renderEntryComponents(entry: EntryRecord, target: Container, opts: RenderOptions): void {
+  if (entry.kind === "pi.compaction") {
+    const data = entry.data as { summary?: unknown } | undefined;
+    const summary = typeof data?.summary === "string" ? data.summary.trim() : "";
+    const box = new Box(1, 0, palette.noticeBg);
+    const body = summary
+      ? `\n${palette.muted(formatCollapsedOutput(summary, opts.toolsExpanded, 4, 280))}`
+      : "";
+    box.addChild(new Text(`${bold(palette.blue("─── Context compacted ───"))}${body}`, 0, 0));
+    target.addChild(box);
+    target.addChild(new Spacer(1));
+    return;
+  }
+
+  if (entry.kind === "pi.reset") {
+    const data = entry.data as { handoff?: unknown } | undefined;
+    const handoff = typeof data?.handoff === "string" ? data.handoff.trim() : "";
+    const box = new Box(1, 0, palette.noticeBg);
+    const body = handoff ? `\n${palette.muted(handoff)}` : "";
+    box.addChild(new Text(`${bold(palette.yellow("─── New context (reset) ───"))}${body}`, 0, 0));
+    target.addChild(box);
+    target.addChild(new Spacer(1));
+    return;
+  }
+
   const model = (entry as { model?: readonly Record<string, unknown>[] }).model;
   if (!Array.isArray(model) || model.length === 0) return;
 
   for (const msg of model) {
     const role = typeof msg.role === "string" ? msg.role : entry.kind;
     if (role === "user") {
-      const text = extractTextFromContent(msg.content).trim();
+      const text = extractPlainText(msg.content).trim();
       if (!text) continue;
       const box = new Box(1, 1, palette.userBg);
       box.addChild(new Text(palette.bright(text), 0, 0));
       target.addChild(box);
       target.addChild(new Spacer(1));
     } else if (role === "assistant") {
-      const text = extractTextFromContent(msg.content).trim();
-      if (!text) continue;
-      target.addChild(new Markdown(text, 1, 0, markdownTheme, { color: palette.text }));
-      target.addChild(new Spacer(1));
+      renderAssistantContent(msg.content, target, opts);
     } else if (role === "toolResult") {
       const name = typeof msg.toolName === "string" ? msg.toolName : "tool";
       const isErr = msg.isError === true;
-      const text = extractTextFromContent(msg.content).trim();
-      const preview = text.length > 300 ? `${text.slice(0, 300)}…` : text;
-      const label = isErr ? bold(palette.red(name)) : bold(palette.green(name));
+      const details = msg.details as Record<string, unknown> | undefined;
+      const diff = typeof details?.diff === "string" ? details.diff : undefined;
+      const text = extractPlainText(msg.content).trim();
+
+      const label = isErr ? bold(palette.red(`✗ ${name}`)) : bold(palette.green(`✓ ${name}`));
       const box = new Box(1, 0, isErr ? palette.toolErrorBg : palette.toolSuccessBg);
-      box.addChild(new Text(`${label}${preview ? `\n${palette.muted(preview)}` : ""}`, 0, 0));
+
+      if (diff && !isErr) {
+        box.addChild(new Text(`${label}\n${renderDiffText(diff, opts.toolsExpanded)}`, 0, 0));
+      } else if (text) {
+        box.addChild(
+          new Text(
+            `${label}\n${palette.muted(formatCollapsedOutput(text, opts.toolsExpanded))}`,
+            0,
+            0,
+          ),
+        );
+      } else {
+        box.addChild(new Text(label, 0, 0));
+      }
       target.addChild(box);
       target.addChild(new Spacer(1));
     }
   }
 }
 
+function estimateContextPercent(
+  view: TranscriptView,
+  models: readonly ModelInfo[],
+): number | undefined {
+  const agent = view.docs["pi.agent"] as AgentState | undefined;
+  const currentModel = agent?.model
+    ? models.find((m) => m.provider === agent.model?.provider && m.id === agent.model?.modelId)
+    : undefined;
+  const ctxWindow = currentModel?.contextWindow;
+  if (!ctxWindow || ctxWindow <= 0) return undefined;
+
+  // Find the most recent assistant message with usage in the active transcript.
+  for (let i = view.items.length - 1; i >= 0; i--) {
+    const item = view.items[i];
+    if (item?.kind !== "entry") continue;
+    if (item.entry.kind === "pi.reset") break;
+    const model = (item.entry as { model?: readonly Record<string, unknown>[] }).model;
+    if (!Array.isArray(model)) continue;
+    for (let j = model.length - 1; j >= 0; j--) {
+      const msg = model[j];
+      if (msg?.role !== "assistant") continue;
+      const usage = msg.usage as
+        | { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number }
+        | undefined;
+      if (!usage) continue;
+      const used =
+        usage.totalTokens ??
+        (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+      if (used > 0) {
+        return Math.min(100, Math.round((used / ctxWindow) * 100));
+      }
+    }
+  }
+  return undefined;
+}
+
+function buildInboxText(inbox: InboxState | undefined): string {
+  const items = inbox?.items;
+  if (!Array.isArray(items) || items.length === 0) return "";
+  const lines: string[] = [];
+  for (const item of items) {
+    if (item.mode === "write") continue;
+    const badge =
+      item.mode === "steer"
+        ? bold(palette.ember("[steer]"))
+        : bold(palette.cyan("[follow-up]"));
+    const preview = extractPlainText(item.content).trim().replace(/\s+/g, " ");
+    const clipped = preview.length > 100 ? `${preview.slice(0, 100)}…` : preview;
+    lines.push(` ${badge} ${palette.muted(clipped)}`);
+  }
+  return lines.join("\n");
+}
+
+function buildFooter(
+  view: TranscriptView,
+  models: readonly ModelInfo[],
+  busy: boolean,
+  statusMsg?: string,
+  statusKind: "info" | "error" = "info",
+): string {
+  const agent = view.docs["pi.agent"] as AgentState | undefined;
+  const usage = view.docs["pi.usage"] as UsageState | undefined;
+  const live = view.docs["pi.live"] as LiveState | undefined;
+
+  const model = agent?.model ? `${agent.model.provider}/${agent.model.modelId}` : "unknown";
+  const thinking = agent?.thinkingLevel && agent.thinkingLevel !== "off" ? ` [${agent.thinkingLevel}]` : "";
+  const state = busy ? palette.yellow("● working") : palette.green("● idle");
+
+  const ctxPct = estimateContextPercent(view, models);
+  const ctxPart =
+    ctxPct !== undefined
+      ? `  ${ctxPct >= 80 ? palette.red(`ctx ${ctxPct}%`) : palette.dim(`ctx ${ctxPct}%`)}`
+      : "";
+
+  const tokens = usage?.models
+    ? Object.values(usage.models).reduce((sum, u) => sum + (u.totalTokens ?? 0), 0)
+    : 0;
+  const tokenPart = tokens > 0 ? `  ${palette.dim(`${tokens.toLocaleString()} tok`)}` : "";
+
+  const compacting =
+    Array.isArray(live?.compactions) && live.compactions.length > 0
+      ? `  ${palette.yellow("⟳ compacting")}`
+      : "";
+
+  const msgPart = statusMsg
+    ? `  ${statusKind === "error" ? palette.red(statusMsg) : palette.cyan(statusMsg)}`
+    : "";
+
+  const hints = palette.dim("Enter send/steer · Alt+Enter follow-up · ^O tools · ^T thinking · /hotkeys");
+
+  return ` ${state}  ${palette.blue(model)}${palette.dim(thinking)}${ctxPart}${tokenPart}${compacting}${msgPart}  ${hints}`;
+}
+
+const SLASH_COMMANDS: SlashCommand[] = [
+  { name: "model", description: "List models or switch model (/model <id>)" },
+  { name: "thinking", description: "Show or set thinking level (/thinking <off|minimal|low|medium|high|xhigh|max>)" },
+  { name: "compact", description: "Compact context (/compact [instructions])" },
+  { name: "new", description: "Start a fresh context (/new [handoff])" },
+  { name: "continue", description: "Resume an interrupted/failed run" },
+  { name: "earlier", description: "Load earlier transcript history" },
+  { name: "hotkeys", description: "Show keyboard shortcuts and commands" },
+];
+
+const HOTKEYS_HELP = [
+  bold(palette.bright("Keyboard shortcuts (native pi defaults)")),
+  `  ${palette.cyan("Enter")}         Send message (or steer while busy)`,
+  `  ${palette.cyan("Alt+Enter")}     Queue follow-up message while busy`,
+  `  ${palette.cyan("Shift+Enter")}   Insert newline (or Ctrl+J)`,
+  `  ${palette.cyan("Esc")}           Abort active run or manual compaction`,
+  `  ${palette.cyan("Ctrl+O")}        Expand / collapse tool output & diffs`,
+  `  ${palette.cyan("Ctrl+T")}        Expand / collapse thinking blocks`,
+  `  ${palette.cyan("Shift+Tab")}     Cycle thinking level`,
+  `  ${palette.cyan("Ctrl+C")}        Clear editor, or detach when empty`,
+  `  ${palette.cyan("Ctrl+D")}        Detach (bort serve keeps running)`,
+  "",
+  bold(palette.bright("Slash commands")),
+  ...SLASH_COMMANDS.map((c) => `  ${palette.cyan(`/${c.name.padEnd(11)}`)} ${palette.muted(c.description ?? "")}`),
+].join("\n");
+
 /**
- * Minimal Pi TUI client plugged into BortClient.
+ * Pi TUI client plugged into BortClient.
  * Knows nothing about sockets or Pi Durable wire deltas—purely renders
- * ConversationView and forwards user actions to BortClient.
+ * TranscriptView and forwards user actions to BortClient.
  */
 export async function runTui(client: BortClient): Promise<void> {
   const terminal = new ProcessTerminal();
@@ -172,11 +467,14 @@ export async function runTui(client: BortClient): Promise<void> {
     scrollbarThumbStyle: palette.muted,
   });
 
+  const inboxContainer = new Container();
   const editor = new Editor(tui, editorTheme, { paddingX: 1 });
+  editor.setAutocompleteProvider(new CombinedAutocompleteProvider(SLASH_COMMANDS, process.cwd(), null));
   const footer = new Text("", 0, 0);
 
   const layout = new VStack([
     { component: scrollView, grow: 1, basis: 0 },
+    { component: inboxContainer, basis: "auto" },
     { component: editor, basis: "auto" },
     { component: footer, basis: 1 },
   ]);
@@ -185,57 +483,247 @@ export async function runTui(client: BortClient): Promise<void> {
   tui.setFocus(editor);
 
   let statusMsg: string | undefined;
+  let statusKind: "info" | "error" = "info";
+  let localNotice: string | undefined;
+  let toolsExpanded = false;
+  let thinkingExpanded = false;
 
-  const syncView = (view: ConversationView) => {
+  const setStatus = (msg: string | undefined, kind: "info" | "error" = "info") => {
+    statusMsg = msg;
+    statusKind = kind;
+  };
+
+  const renderLiveNestedTools = (
+    nestedTools: readonly NestedToolSlot[] | undefined,
+    parentCallId: string,
+    target: Container,
+  ) => {
+    if (!Array.isArray(nestedTools)) return;
+    const children = nestedTools.filter((nt) => nt.parentCallId === parentCallId);
+    for (const child of children) {
+      const summary = formatToolCallArgs(child.name, child.arguments, toolsExpanded);
+      const statusLabel = child.summary
+        ? child.summary.isError
+          ? palette.red("error")
+          : palette.green("done")
+        : palette.yellow(`${child.status}…`);
+      const line = `  ↳ ${palette.cyan(child.name)}${summary ? ` ${palette.dim(summary)}` : ""} (${statusLabel})`;
+      target.addChild(new Text(line, 1, 0));
+    }
+  };
+
+  const syncView = (view: TranscriptView) => {
+    const opts: RenderOptions = { toolsExpanded, thinkingExpanded };
     transcript.clear();
 
-    if (view.entries.length === 0) {
-      transcript.addChild(new Text(palette.dim("No messages yet. Type below to talk to bort."), 1, 1));
+    if (view.items.length === 0) {
+      transcript.addChild(
+        new Text(palette.dim("No messages yet. Type below to talk to bort (/hotkeys for help)."), 1, 1),
+      );
     } else {
-      for (const entry of view.entries) {
-        renderEntryComponents(entry, transcript);
+      for (const item of view.items) {
+        if (item.kind === "earlier") {
+          transcript.addChild(
+            new Text(palette.dim("↑ Earlier messages available (run /earlier or press PageUp to load)"), 1, 0),
+          );
+          transcript.addChild(new Spacer(1));
+        } else if (item.kind === "gap") {
+          transcript.addChild(
+            new Text(palette.dim("… missed messages while disconnected (run /earlier to fill) …"), 1, 0),
+          );
+          transcript.addChild(new Spacer(1));
+        } else {
+          renderEntryComponents(item.entry, transcript, opts);
+        }
       }
     }
 
     const live = view.docs["pi.live"] as LiveState | undefined;
 
-    // Live streaming assistant partial
-    const partial = liveText(live);
-    if (partial) {
-      transcript.addChild(new Markdown(partial, 1, 0, markdownTheme, { color: palette.text }));
-      transcript.addChild(new Spacer(1));
+    // Live streaming assistant partial (thinking + text + toolCalls)
+    const partialMsg = live?.generation?.message as { content?: unknown } | undefined;
+    if (partialMsg?.content) {
+      renderAssistantContent(partialMsg.content, transcript, opts);
     }
 
-    // Live running tools
+    // Live running tools + nested calls (e.g., codemode)
     if (Array.isArray(live?.tools)) {
       for (const tool of live.tools) {
-        const header = bold(palette.yellow(`${tool.name} (${tool.status}…)`));
+        const header = bold(palette.yellow(`⚙ ${tool.name} (${tool.status}…)`));
         const out = tool.output?.trim();
         const body = out ? `\n${palette.muted(out.slice(-400))}` : "";
         const box = new Box(1, 0, palette.toolPendingBg);
         box.addChild(new Text(`${header}${body}`, 0, 0));
         transcript.addChild(box);
+        renderLiveNestedTools(live.nestedTools, tool.callId, transcript);
         transcript.addChild(new Spacer(1));
       }
+    }
+
+    // Last compaction failure
+    if (live?.compactionFailure) {
+      transcript.addChild(
+        new Text(palette.red(`[compaction failed: ${live.compactionFailure.error}]`), 1, 0),
+      );
     }
 
     // Last run failure
     if (live?.runFailure) {
       const detail = live.runFailure.detail ? `: ${live.runFailure.detail}` : "";
-      transcript.addChild(new Text(palette.red(`[run failed: ${live.runFailure.reason}${detail}]`), 1, 0));
+      transcript.addChild(
+        new Text(
+          palette.red(`[run failed: ${live.runFailure.reason}${detail} — /continue to resume]`),
+          1,
+          0,
+        ),
+      );
     }
 
-    footer.setText(buildFooter(view, client.isBusy(), statusMsg));
+    // Local notice (output of /hotkeys, /model list, etc.)
+    if (localNotice) {
+      const box = new Box(1, 0, palette.noticeBg);
+      box.addChild(new Text(localNotice, 0, 0));
+      transcript.addChild(box);
+      transcript.addChild(new Spacer(1));
+    }
+
+    // Queued inbox items pinned above editor
+    inboxContainer.clear();
+    const inboxText = buildInboxText(view.docs["pi.inbox"] as InboxState | undefined);
+    if (inboxText) {
+      const box = new Box(1, 0, palette.inboxBg);
+      box.addChild(new Text(inboxText, 0, 0));
+      inboxContainer.addChild(box);
+    }
+
+    footer.setText(buildFooter(view, client.getModels(), client.isBusy(), statusMsg, statusKind));
+    tui.requestRender();
+  };
+
+  const handleSlashCommand = async (raw: string): Promise<boolean> => {
+    if (!raw.startsWith("/")) return false;
+    const spaceIdx = raw.indexOf(" ");
+    const cmd = (spaceIdx === -1 ? raw.slice(1) : raw.slice(1, spaceIdx)).toLowerCase();
+    const arg = spaceIdx === -1 ? "" : raw.slice(spaceIdx + 1).trim();
+
+    localNotice = undefined;
+
+    if (cmd === "hotkeys" || cmd === "help") {
+      localNotice = HOTKEYS_HELP;
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "model") {
+      if (!arg) {
+        const models = await client.listModels();
+        const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+        const currentId = agent?.model?.modelId;
+        const lines = [
+          bold(palette.bright("Available models (/model <id> to switch):")),
+          ...models.map((m) => {
+            const marker = m.id === currentId ? palette.ember("● ") : "  ";
+            const ctx = `${Math.round(m.contextWindow / 1000)}k`;
+            const reason = m.reasoning ? " · reasoning" : "";
+            return `${marker}${palette.cyan(m.id)} ${palette.dim(`(${m.provider}, ${ctx}${reason})`)}`;
+          }),
+        ];
+        localNotice = lines.join("\n");
+        syncView(client.getTranscript());
+        return true;
+      }
+      const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+      const defaultProvider = agent?.model?.provider ?? "github-copilot";
+      const slash = arg.indexOf("/");
+      const model =
+        slash === -1
+          ? { provider: defaultProvider, modelId: arg }
+          : { provider: arg.slice(0, slash), modelId: arg.slice(slash + 1) };
+      await client.configure({ model });
+      setStatus(`model → ${model.provider}/${model.modelId}`, "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "thinking") {
+      if (!arg) {
+        const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+        setStatus(`thinking: ${agent?.thinkingLevel ?? "off"}`, "info");
+        syncView(client.getTranscript());
+        return true;
+      }
+      const level = arg.toLowerCase();
+      if (!VALID_THINKING_LEVELS.has(level)) {
+        setStatus(`invalid thinking level: ${arg} (use off|minimal|low|medium|high|xhigh|max)`, "error");
+        syncView(client.getTranscript());
+        return true;
+      }
+      await client.configure({ thinkingLevel: level as ModelThinkingLevel });
+      setStatus(`thinking → ${level}`, "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "compact") {
+      await client.compact(arg || undefined);
+      setStatus("compaction started", "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "new" || cmd === "reset") {
+      await client.reset(arg || undefined);
+      setStatus("started new context", "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "continue") {
+      await client.continueRun();
+      setStatus("resuming run…", "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "earlier") {
+      const current = client.getTranscript();
+      const gap = current.items.find((i) => i.kind === "gap");
+      if (gap && gap.kind === "gap") {
+        await client.fillGap(gap);
+      } else {
+        await client.loadEarlier();
+      }
+      setStatus("loaded earlier history", "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    setStatus(`unknown command: /${cmd} (try /hotkeys)`, "error");
+    syncView(client.getTranscript());
+    return true;
+  };
+
+  const submitMessage = (raw: string, whenBusy?: "steer" | "followUp") => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    setStatus(undefined);
+    editor.addToHistory(trimmed);
+
+    if (trimmed.startsWith("/")) {
+      void handleSlashCommand(trimmed).catch((err: unknown) => {
+        setStatus(err instanceof Error ? err.message : String(err), "error");
+        syncView(client.getTranscript());
+      });
+      return;
+    }
+
+    localNotice = undefined;
+    client.send(trimmed, whenBusy);
     tui.requestRender();
   };
 
   editor.onSubmit = (raw) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-    statusMsg = undefined;
-    editor.addToHistory(trimmed);
-    client.send(trimmed);
-    tui.requestRender();
+    submitMessage(raw, client.isBusy() ? "steer" : "followUp");
   };
 
   await new Promise<void>((resolve) => {
@@ -251,10 +739,12 @@ export async function runTui(client: BortClient): Promise<void> {
       resolve();
     };
 
-    const unsubView = client.subscribe((view) => syncView(view));
+    const unsubView = client.subscribeTranscript((view) => syncView(view));
     const unsubErr = client.onError((msg) => {
-      statusMsg = msg;
-      footer.setText(buildFooter(client.getView(), client.isBusy(), statusMsg));
+      setStatus(msg, "error");
+      footer.setText(
+        buildFooter(client.getTranscript(), client.getModels(), client.isBusy(), statusMsg, statusKind),
+      );
       tui.requestRender();
     });
     const unsubClose = client.onClose(() => {
@@ -262,18 +752,86 @@ export async function runTui(client: BortClient): Promise<void> {
     });
 
     tui.addInputListener((data) => {
-      if (matchesKey(data, "ctrl+c") || matchesKey(data, "ctrl+d")) {
+      if (matchesKey(data, "ctrl+c")) {
+        if (editor.getText().length > 0) {
+          editor.setText("");
+          tui.requestRender();
+          return { consume: true };
+        }
         detach();
         return { consume: true };
       }
-      if (matchesKey(data, "escape") && client.isBusy()) {
-        client.abort();
+      if (matchesKey(data, "ctrl+d")) {
+        if (editor.getText().length === 0) {
+          detach();
+          return { consume: true };
+        }
+        return undefined;
+      }
+      if (matchesKey(data, "alt+enter")) {
+        const text = editor.getText();
+        if (text.trim().length > 0) {
+          editor.setText("");
+          submitMessage(text, "followUp");
+        }
         return { consume: true };
+      }
+      if (matchesKey(data, "escape")) {
+        const live = client.getTranscript().docs["pi.live"] as LiveState | undefined;
+        const hasCompactions = Array.isArray(live?.compactions) && live.compactions.length > 0;
+        if (client.isBusy() || hasCompactions) {
+          client.abort();
+          setStatus("aborting…", "info");
+          syncView(client.getTranscript());
+          return { consume: true };
+        }
+        if (localNotice) {
+          localNotice = undefined;
+          syncView(client.getTranscript());
+          return { consume: true };
+        }
+        return undefined;
+      }
+      if (matchesKey(data, "ctrl+o")) {
+        toolsExpanded = !toolsExpanded;
+        setStatus(toolsExpanded ? "tools expanded" : "tools collapsed", "info");
+        syncView(client.getTranscript());
+        return { consume: true };
+      }
+      if (matchesKey(data, "ctrl+t")) {
+        thinkingExpanded = !thinkingExpanded;
+        setStatus(thinkingExpanded ? "thinking expanded" : "thinking collapsed", "info");
+        syncView(client.getTranscript());
+        return { consume: true };
+      }
+      if (matchesKey(data, "shift+tab")) {
+        const agent = client.getTranscript().docs["pi.agent"] as AgentState | undefined;
+        const current = agent?.thinkingLevel ?? "off";
+        const idx = THINKING_CYCLE.indexOf(current);
+        const next = THINKING_CYCLE[(idx + 1) % THINKING_CYCLE.length] ?? "off";
+        void client
+          .configure({ thinkingLevel: next })
+          .then(() => {
+            setStatus(`thinking → ${next}`, "info");
+            syncView(client.getTranscript());
+          })
+          .catch((err: unknown) => {
+            setStatus(err instanceof Error ? err.message : String(err), "error");
+            syncView(client.getTranscript());
+          });
+        return { consume: true };
+      }
+      if (matchesKey(data, "pageUp") || matchesKey(data, "ctrl+home")) {
+        const items = client.getTranscript().items;
+        if (items[0]?.kind === "earlier") {
+          void client.loadEarlier().catch(() => {});
+        }
+        return undefined; // let ScrollView handle the scroll too
       }
       return undefined;
     });
 
     tui.start();
-    syncView(client.getView());
+    syncView(client.getTranscript());
   });
 }
