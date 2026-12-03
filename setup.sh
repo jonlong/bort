@@ -91,7 +91,16 @@ install_bort() {
   echo "Linked /usr/local/bin/bort"
 }
 
+configure_git() {
+  if command -v git >/dev/null 2>&1; then
+    git config --global user.name "bort-agent[bot]"
+    git config --global user.email "362788619+bort-agent[bot]@users.noreply.github.com"
+    echo "Configured git identity as bort-agent[bot]"
+  fi
+}
+
 ensure_apt_packages
+configure_git
 install_node
 install_pi
 install_bort
