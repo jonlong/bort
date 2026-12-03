@@ -7,6 +7,9 @@ export interface BortConfig {
   readonly dbPath: string;
   readonly authPath: string;
   readonly sockPath: string;
+  readonly pidPath: string;
+  readonly logPath: string;
+  readonly lockPath: string;
   readonly providerId: "github-copilot";
   readonly modelId: string;
 }
@@ -22,6 +25,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BortConfig {
     dbPath: join(stateDir, "bort.sqlite"),
     authPath: join(stateDir, "auth.json"),
     sockPath: join(stateDir, "bort.sock"),
+    pidPath: join(stateDir, "bort.pid"),
+    logPath: join(stateDir, "bort.log"),
+    lockPath: join(stateDir, "bort.lock"),
     providerId: "github-copilot",
     modelId,
   };
