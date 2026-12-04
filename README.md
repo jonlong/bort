@@ -7,5 +7,8 @@
 `setup.sh` is an idempotent root bootstrap script for a fresh Debian stable-slim VM:
 
 1. Ensures `curl`, `ca-certificates`, and `xz-utils` are present.
-2. Installs the pinned Node.js version from `.nvmrc` (`22.23.5`, satisfying both Pi and Pi Durable's `>=22.19.0` requirement) into `/usr/local/lib/node/` with SHA-256 verification and symlinks `node`, `npm`, `npx`, and `corepack` into `/usr/local/bin`.
-3. Installs Pi via the official installer (`https://pi.dev/install.sh`).
+2. Configures git identity as `bort-agent[bot]`.
+3. Installs the pinned Node.js version from `.nvmrc` (`22.23.5`, satisfying both Pi and Pi Durable's `>=22.19.0` requirement) into `/usr/local/lib/node/` with SHA-256 verification and symlinks `node`, `npm`, `npx`, and `corepack` into `/usr/local/bin`.
+4. Installs Pi via the official installer (`https://pi.dev/install.sh`) and builds/links `bort`.
+
+Pass `--worker` (`setup.sh --worker`) for the disposable `bort-worker` VM: it installs `ripgrep` and `jq` alongside `curl`/`ca-certificates`/`xz-utils`, configures the `bort-agent[bot]` git identity, and installs pinned Node.js, skipping Pi and `bort`.

@@ -3,6 +3,20 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NODE_VERSION="$(tr -d '[:space:]' < "${SCRIPT_DIR}/.nvmrc")"
+MODE="coordinator"
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --worker)
+      MODE="worker"
+      shift
+      ;;
+    *)
+      echo "Usage: setup.sh [--worker]" >&2
+      exit 2
+      ;;
+  esac
+done
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "setup.sh must be run as root" >&2
@@ -11,7 +25,7 @@ fi
 
 ensure_apt_packages() {
   local missing=()
-  for cmd_pkg in "curl:curl" "xz:xz-utils"; do
+  for cmd_pkg in "$@"; do
     local cmd="${cmd_pkg%%:*}"
     local pkg="${cmd_pkg##*:}"
     if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -99,8 +113,14 @@ configure_git() {
   fi
 }
 
-ensure_apt_packages
-configure_git
-install_node
-install_pi
-install_bort
+if [ "${MODE}" = "worker" ]; then
+  ensure_apt_packages "curl:curl" "xz:xz-utils" "rg:ripgrep" "jq:jq"
+  configure_git
+  install_node
+else
+  ensure_apt_packages "curl:curl" "xz:xz-utils"
+  configure_git
+  install_node
+  install_pi
+  install_bort
+fi
