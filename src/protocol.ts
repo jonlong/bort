@@ -20,7 +20,27 @@ export interface ModelInfo {
 
 export type EntriesQuery = Omit<EntryQuery, "conversationId">;
 
+export interface TaskInfo {
+  readonly id: number;
+  readonly title: string;
+  readonly createdAt: number;
+  readonly busy: boolean;
+}
+
 export type ClientMessage =
+  | {
+      /**
+       * Must be the first frame: which conversation this connection watches and drives.
+       * Without `conversationId` it is the main conversation; a task's number selects that task.
+       */
+      readonly type: "attach";
+      readonly conversationId?: number;
+    }
+  | {
+      /** Answered without attaching; for one-shot queries. */
+      readonly type: "list_tasks";
+      readonly requestId: string;
+    }
   | {
       readonly type: "input";
       readonly content: string;
@@ -66,6 +86,8 @@ export type ServerMessage =
       readonly type: "snapshot";
       readonly view: ConversationView;
       readonly models?: readonly ModelInfo[];
+      /** Set when the attached conversation is a task. */
+      readonly task?: { readonly id: number; readonly title: string; readonly host: string };
     }
   | {
       readonly type: "ops";
@@ -79,6 +101,11 @@ export type ServerMessage =
       readonly type: "entries_result";
       readonly requestId: string;
       readonly page: Page<EntryRecord, Cursor>;
+    }
+  | {
+      readonly type: "tasks_result";
+      readonly requestId: string;
+      readonly tasks: readonly TaskInfo[];
     }
   | {
       readonly type: "models_result";

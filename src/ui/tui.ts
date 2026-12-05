@@ -513,6 +513,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: "compact", description: "Compact context (/compact [instructions])" },
   { name: "new", description: "Start a fresh context (/new [handoff])" },
   { name: "continue", description: "Resume an interrupted/failed run" },
+  { name: "task", description: "Hand work to a task on the worker (/task <what to do>)" },
   { name: "earlier", description: "Load earlier transcript history" },
   { name: "hotkeys", description: "Show keyboard shortcuts and commands" },
 ];
@@ -842,7 +843,10 @@ export async function runTui(client: BortClient): Promise<void> {
 
   const updateFooter = (view: TranscriptView) => {
     const parts = buildFooterParts(view, client.getModels(), statusMsg, statusKind);
-    footerCwd.setText(parts.cwd);
+    const task = client.getTask();
+    footerCwd.setText(
+      task ? `${palette.cyan(`task ${task.id}: ${task.title}`)}  ${palette.dim(`${task.host}:`)}${parts.cwd}` : parts.cwd,
+    );
     footerLeft.setText(parts.left);
     footerRight.setText(parts.right);
     footerBottom.clear();
@@ -879,7 +883,15 @@ export async function runTui(client: BortClient): Promise<void> {
 
     if (view.items.length === 0) {
       transcript.addChild(
-        new Text(palette.dim("No messages yet. Type below to talk to bort (/hotkeys for help)."), 1, 1),
+        new Text(
+          palette.dim(
+            client.getTask()
+              ? "Nothing here yet. Type below to talk to this task (/hotkeys for help)."
+              : "No messages yet. Type below to talk to bort (/hotkeys for help).",
+          ),
+          1,
+          1,
+        ),
       );
     } else {
       for (const item of view.items) {
@@ -1133,6 +1145,22 @@ export async function runTui(client: BortClient): Promise<void> {
       await client.continueRun();
       setStatus("resuming run…", "info");
       syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "task") {
+      if (client.getTask()) {
+        setStatus("/task starts tasks from the main conversation, not from inside a task", "error");
+        syncView(client.getTranscript());
+        return true;
+      }
+      if (!arg) {
+        setStatus("usage: /task <what to do>", "error");
+        syncView(client.getTranscript());
+        return true;
+      }
+      client.send(`Start a task on the worker for the following. Do not do it here yourself.\n\n${arg}`);
+      tui.requestRender();
       return true;
     }
 

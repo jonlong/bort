@@ -20,6 +20,8 @@ function usage(): void {
 Commands:
   (default)  Attach to the coordinator (auto-starts bort serve if needed)
   chat       Attach to the coordinator (--plain for plain text, --no-spawn to skip auto-start)
+  task <n>   Attach to task n: watch it work on the worker and talk to it directly
+  tasks      List tasks
   login      Sign in to GitHub Copilot (device code flow)
   serve      Run the durable coordinator daemon in the foreground
   status     Show daemon status (PID, socket, log path)
@@ -33,14 +35,15 @@ Environment:
   BORT_STATE_DIR  State directory (default: /var/lib/bort)
   BORT_WORK_DIR   Ephemeral working directory (default: /var/tmp/bort-work)
   BORT_MODEL      GitHub Copilot model ID (default: claude-sonnet-5.5)
+  BORT_WORKER     Worker machine's tailnet host name (default: bort-worker)
 `);
 }
 
-async function runChat(config: ReturnType<typeof loadConfig>, args: string[]): Promise<void> {
+async function runChat(config: ReturnType<typeof loadConfig>, args: string[], taskId?: number): Promise<void> {
   if (!args.includes("--no-spawn")) {
     await ensureDaemonRunning(config);
   }
-  const client = await BortClient.connect(config.sockPath);
+  const client = await BortClient.connect(config.sockPath, { taskId });
   const usePlain = args.includes("--plain") || !process.stdin.isTTY;
   if (usePlain) {
     await runPlainUI(client);
@@ -64,6 +67,26 @@ async function main(): Promise<void> {
     case "chat":
       await runChat(config, rest);
       break;
+    case "task": {
+      const id = Number(rest[0]);
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        console.error("Usage: bort task <number>   (see: bort tasks)");
+        process.exit(1);
+      }
+      await runChat(config, rest.slice(1), id);
+      break;
+    }
+    case "tasks": {
+      await ensureDaemonRunning(config);
+      const tasks = await BortClient.listTasks(config.sockPath);
+      if (tasks.length === 0) {
+        console.log("No tasks yet.");
+      }
+      for (const task of tasks) {
+        console.log(`${String(task.id).padStart(4)}  ${task.busy ? "working" : "idle   "}  ${task.title}`);
+      }
+      break;
+    }
     case "login":
       await runLogin(config);
       break;

@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai/models";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { type Conversation, type ConversationId, createRegistry, Harness } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
@@ -15,6 +15,8 @@ import { createBaseExtension } from "./base-extension.js";
 import type { BortConfig } from "./config.js";
 import { ensureDirs } from "./config.js";
 import { FileCredentialStore } from "./credentials.js";
+import { createTasksExtension, listTasks, TaskDoc } from "./tasks.js";
+import { WorkerHost } from "./worker.js";
 import {
   createLineParser,
   encodeFrame,
@@ -74,7 +76,19 @@ export async function runServe(config: BortConfig): Promise<void> {
   registry.install(createFitImagesExtension(images));
   registry.install(createCodemodeExtension({ sandbox }));
 
-  const env = ({ cwd }: { cwd?: string }) => new NodeExecutionEnv({ cwd: cwd ?? config.workDir });
+  // The main conversation works on this machine. A task (a conversation with a `bort.task` record) works on the worker.
+  const worker = new WorkerHost(config.workerHost, config.knownHostsPath, (text) => console.error(`[worker] ${text}`));
+  let opened: Harness | undefined;
+  registry.install(
+    createTasksExtension({
+      harness: () => {
+        if (opened === undefined) throw new Error("The harness is not open yet");
+        return opened;
+      },
+      host: config.workerHost,
+      workRoot: config.workerWorkRoot,
+    }),
+  );
 
   const storage = await openNodeSqliteStorage(config.dbPath);
   const harness = await Harness.open(
@@ -82,7 +96,12 @@ export async function runServe(config: BortConfig): Promise<void> {
     {
       models,
       registry,
-      env,
+      env: async ({ conversationId, cwd, read }, envContext) => {
+        const task = (await read.snapshot(TaskDoc, conversationId, envContext))?.task;
+        if (task === undefined || task === null) return new NodeExecutionEnv({ cwd: cwd ?? config.workDir });
+        if (task.host !== worker.name) throw new Error(`Task host ${task.host} is not configured`);
+        return worker.env(task.cwd, envContext);
+      },
       settings: {
         retry: { maxRetries: 3 },
         compaction: {
@@ -104,6 +123,8 @@ export async function runServe(config: BortConfig): Promise<void> {
     },
     context,
   );
+
+  opened = harness;
 
   const root = await harness.root(context, {
     agent: {
@@ -136,10 +157,21 @@ export async function runServe(config: BortConfig): Promise<void> {
     socket.on("close", cleanup);
     socket.on("error", cleanup);
 
+    // Set by the connection's first frame (`attach`): the conversation it watches and drives.
+    let attached: Conversation | undefined;
+    let attaching = false;
+
     // Attach watch() and stream initial snapshot + subsequent delta ops.
-    void (async () => {
+    const attach = async (conversationId: number | undefined) => {
       try {
-        const [watch, modelList] = await Promise.all([root.watch(context), listModelInfos(models)]);
+        const conversation =
+          conversationId === undefined ? root : await harness.conversation(conversationId as ConversationId, context);
+        if (conversation === undefined) throw new Error(`No conversation ${conversationId}`);
+        const record = (await harness.snapshot(TaskDoc, conversation.id, context))?.task ?? undefined;
+        if (conversationId !== undefined && conversation.id !== root.id && record === undefined) {
+          throw new Error(`Conversation ${conversationId} is not a task`);
+        }
+        const [watch, modelList] = await Promise.all([conversation.watch(context), listModelInfos(models)]);
         stopWatch = async () => {
           await watch.stop();
         };
@@ -147,7 +179,13 @@ export async function runServe(config: BortConfig): Promise<void> {
           await watch.stop();
           return;
         }
-        send(socket, { type: "snapshot", view: watch.value, models: modelList });
+        attached = conversation;
+        send(socket, {
+          type: "snapshot",
+          view: watch.value,
+          models: modelList,
+          ...(record !== undefined ? { task: { id: conversation.id, title: record.title, host: record.host } } : {}),
+        });
         watch.start(async (call) => {
           if (stopped) return;
           if (call.kind === "value") {
@@ -161,9 +199,9 @@ export async function runServe(config: BortConfig): Promise<void> {
           type: "error",
           message: err instanceof Error ? err.message : String(err),
         });
-        socket.destroy();
+        socket.end();
       }
-    })();
+    };
 
     const parse = createLineParser((line) => {
       let msg: ClientMessage;
@@ -182,8 +220,29 @@ export async function runServe(config: BortConfig): Promise<void> {
         });
       };
 
+      if (msg.type === "list_tasks") {
+        void listTasks(harness, context)
+          .then((tasks) => send(socket, { type: "tasks_result", requestId: msg.requestId, tasks }))
+          .catch((err: unknown) => sendError(err, msg.requestId));
+        return;
+      }
+      if (msg.type === "attach") {
+        if (attaching) {
+          sendError(new Error("Already attached"));
+          return;
+        }
+        attaching = true;
+        void attach(msg.conversationId);
+        return;
+      }
+      const conversation = attached;
+      if (conversation === undefined) {
+        sendError(new Error("Not attached to a conversation yet"), "requestId" in msg ? msg.requestId : undefined);
+        return;
+      }
+
       if (msg.type === "input") {
-        void root
+        void conversation
           .submit(
             {
               type: "input",
@@ -196,9 +255,9 @@ export async function runServe(config: BortConfig): Promise<void> {
           .then(() => send(socket, { type: "ack", requestId: msg.requestId }))
           .catch((err: unknown) => sendError(err, msg.requestId));
       } else if (msg.type === "abort") {
-        void root.abort(context).catch((err: unknown) => sendError(err));
+        void conversation.abort(context).catch((err: unknown) => sendError(err));
       } else if (msg.type === "configure") {
-        void root
+        void conversation
           .configure(
             {
               ...(msg.model !== undefined ? { model: msg.model } : {}),
@@ -209,22 +268,22 @@ export async function runServe(config: BortConfig): Promise<void> {
           .then(() => send(socket, { type: "ack", requestId: msg.requestId }))
           .catch((err: unknown) => sendError(err, msg.requestId));
       } else if (msg.type === "compact") {
-        void root
+        void conversation
           .compact(msg.instructions, context)
           .then(() => send(socket, { type: "ack", requestId: msg.requestId }))
           .catch((err: unknown) => sendError(err, msg.requestId));
       } else if (msg.type === "reset") {
-        void root
+        void conversation
           .reset(msg.handoff, context)
           .then(() => send(socket, { type: "ack", requestId: msg.requestId }))
           .catch((err: unknown) => sendError(err, msg.requestId));
       } else if (msg.type === "continue") {
-        void root
+        void conversation
           .submit({ type: "continue", requestId: msg.requestId }, context)
           .then(() => send(socket, { type: "ack", requestId: msg.requestId }))
           .catch((err: unknown) => sendError(err, msg.requestId));
       } else if (msg.type === "entries") {
-        void root
+        void conversation
           .entries(msg.query, msg.limit, undefined, context)
           .then((page) => send(socket, { type: "entries_result", requestId: msg.requestId, page }))
           .catch((err: unknown) => sendError(err, msg.requestId));
@@ -271,6 +330,7 @@ export async function runServe(config: BortConfig): Promise<void> {
     await harness.close(context).catch((err: unknown) => {
       console.error("Error closing harness:", err);
     });
+    worker.close();
     await sandbox.close().catch(() => {});
     process.exit(0);
   };

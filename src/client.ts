@@ -21,7 +21,11 @@ import {
   type EntriesQuery,
   type ModelInfo,
   type ServerMessage,
+  type TaskInfo,
 } from "./protocol.js";
+
+/** The task a client is attached to, when it is not the main conversation. */
+export type AttachedTask = { readonly id: number; readonly title: string; readonly host: string };
 
 export type ViewListener = (view: ConversationView) => void;
 export type TranscriptListener = (transcript: TranscriptView) => void;
@@ -46,6 +50,7 @@ export class BortClient {
   #view: ConversationView | undefined;
   #transcriptView: TranscriptView | undefined;
   #models: readonly ModelInfo[] = [];
+  #task: AttachedTask | undefined;
   readonly #viewListeners = new Set<ViewListener>();
   readonly #transcriptListeners = new Set<TranscriptListener>();
   readonly #errorListeners = new Set<ErrorListener>();
@@ -82,6 +87,7 @@ export class BortClient {
         if (msg.models) {
           this.#models = msg.models;
         }
+        this.#task = msg.task;
         this.#transcriptView = this.#transcript.merge(this.#view);
         if (!this.#settled) {
           this.#settled = true;
@@ -154,11 +160,40 @@ export class BortClient {
     });
   }
 
-  static async connect(sockPath: string): Promise<BortClient> {
+  /** Attach to the main conversation, or to a task's conversation by its number. */
+  static async connect(sockPath: string, options: { readonly taskId?: number } = {}): Promise<BortClient> {
     const socket = createConnection(sockPath);
     const client = new BortClient(socket);
+    client.#write({ type: "attach", ...(options.taskId !== undefined ? { conversationId: options.taskId } : {}) });
     await client.#ready;
     return client;
+  }
+
+  /** One-shot: every task, oldest first. */
+  static listTasks(sockPath: string): Promise<readonly TaskInfo[]> {
+    return new Promise((resolve, reject) => {
+      const socket = createConnection(sockPath);
+      const requestId = randomUUID();
+      const parse = createLineParser((line) => {
+        const msg = JSON.parse(line) as ServerMessage;
+        if (msg.type === "tasks_result" && msg.requestId === requestId) {
+          resolve(msg.tasks);
+          socket.end();
+        } else if (msg.type === "error") {
+          reject(new Error(msg.message));
+          socket.end();
+        }
+      });
+      socket.on("data", parse);
+      socket.once("error", reject);
+      socket.once("close", () => reject(new Error("Connection closed")));
+      socket.once("connect", () => socket.write(encodeFrame({ type: "list_tasks", requestId })));
+    });
+  }
+
+  /** The task this client is attached to; undefined for the main conversation. */
+  getTask(): AttachedTask | undefined {
+    return this.#task;
   }
 
   getView(): ConversationView {
