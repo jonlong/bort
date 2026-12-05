@@ -118,7 +118,7 @@ if [ "${MODE}" = "worker" ]; then
   configure_git
   install_node
 else
-  ensure_apt_packages "curl:curl" "xz:xz-utils"
+  ensure_apt_packages "curl:curl" "xz:xz-utils" "ssh:openssh-client"
   configure_git
   install_node
   install_pi
