@@ -14,11 +14,12 @@
     "bort": "node --experimental-strip-types src/cli.ts"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.7.0",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-codemode": "1.7.0",
-    "@earendil-works/pi-durable": "1.7.0",
-    "@earendil-works/pi-tui": "1.7.0"
+    "@earendil-works/chord": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-codemode": "1.8.0",
+    "@earendil-works/pi-durable": "1.8.0",
+    "@earendil-works/pi-env": "1.8.0",
+    "@earendil-works/pi-tui": "1.8.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
