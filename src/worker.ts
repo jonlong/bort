@@ -104,7 +104,8 @@ export class WorkerHost {
       this.#target,
       node.sshHostKeys.map((key) => `${this.#target.hostKeyAlias} ${key}`),
     );
-    // A login shell, so commands get the worker's own environment (see `install_worker_env` in setup.sh).
+    // A login shell: the worker's host setup (hwat) gives login shells the VM's own environment, which SSH sessions
+    // do not inherit: the CA bundle paths and credential placeholders that git, gh, and npm need there.
     const { connection } = sshConnection({
       ...this.#target,
       loginShell: true,

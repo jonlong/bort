@@ -105,28 +105,6 @@ install_bort() {
   echo "Linked /usr/local/bin/bort"
 }
 
-# Commands that arrive over SSH (how bort runs a task's tools here) do not inherit the VM's own environment, which
-# carries the CA bundle paths and credential placeholders that make git, gh, curl, and npm work through the VM's
-# network proxy. Login shells pick them up from PID 1 through this profile script.
-install_worker_env() {
-  cat > /etc/profile.d/bort-worker-env.sh <<'PROFILE'
-# Installed by bort's setup.sh --worker. See the comment there.
-if [ -r /proc/1/environ ]; then
-  while IFS= read -r kv; do
-    case "$kv" in
-      GH_TOKEN=*|GITHUB_BASIC_AUTH=*|SSL_CERT_FILE=*|CURL_CA_BUNDLE=*|REQUESTS_CA_BUNDLE=*|GIT_SSL_CAINFO=*|NODE_EXTRA_CA_CERTS=*|DENO_CERT=*)
-        export "$kv"
-        ;;
-    esac
-  done <<VARS
-$(tr '\0' '\n' < /proc/1/environ)
-VARS
-fi
-PROFILE
-  chmod 0644 /etc/profile.d/bort-worker-env.sh
-  echo "Installed /etc/profile.d/bort-worker-env.sh"
-}
-
 configure_git() {
   if command -v git >/dev/null 2>&1; then
     git config --global user.name "bort-agent[bot]"
@@ -139,7 +117,6 @@ if [ "${MODE}" = "worker" ]; then
   ensure_apt_packages "curl:curl" "xz:xz-utils" "rg:ripgrep" "jq:jq"
   configure_git
   install_node
-  install_worker_env
 else
   ensure_apt_packages "curl:curl" "xz:xz-utils" "ssh:openssh-client"
   configure_git
