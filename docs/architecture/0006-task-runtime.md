@@ -112,7 +112,9 @@ The application prepares our defaults and the capability bundle before opening c
 
 Clients attach by conversation ID and scope all input, abort, configuration, compaction, reset, continue, and history operations to that conversation. `/task` invokes the capability's command; the model's `start_task` tool uses the same task service. `bort task <id>` uses the capability's identity lookup, then the existing TUI or plain client. Rex supplies terminal panes, not execution transport.
 
-Protocol version 3 advertises extension commands and conversation selection. New clients refuse unsupported commands/connections against older daemons. Production has not deployed either version of this unmerged slice; deploying requires a verified build and a separately approved restart.
+Protocol version 3 advertises extension commands and conversation selection. New clients refuse unsupported commands/connections against older daemons. Deployment requires a verified build and a separately approved coordinator restart.
+
+The first production deployment used merged source commit `8203704` (PR #10). The build was verified on the worker, production state was backed up and integrity-checked, the previous build was retained, and the coordinator was restarted with approval. The production smoke task ran native bash on bort-worker. The main conversation retained all 109 entries and its existing `claude-opus-5.5` / high-thinking choices. Before/after state backups and a deployment receipt were retained privately on the coordinator; no VM reset or hwat change was needed.
 
 ## Change map
 
