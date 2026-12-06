@@ -1,8 +1,8 @@
 import { createServer, type Socket } from "node:net";
 import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, Harness } from "@earendil-works/pi-durable";
-import { conversationId } from "./engine/conversation-id.js";
-import type { HostCommand } from "./engine/addon.js";
+import { conversationId } from "./conversation-id.js";
+import type { HostCommand } from "./extension.js";
 import { createLineParser, encodeFrame, type ClientMessage, type ModelInfo, type ServerMessage } from "./protocol.js";
 
 /** Generic conversation attachment; capability identities are resolved outside the engine. */

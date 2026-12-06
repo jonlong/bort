@@ -2,6 +2,14 @@
 
 `bort` is a personal agent system built on [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-durable), starting with an always-on coordinator that owns the main conversation and accepts attached clients over a local Unix socket.
 
+## Source layout
+
+- `src/core/` — domain-agnostic runtime, lifecycle, storage/auth support, configuration, instructions, client transport, and renderers.
+- `src/capabilities/` — one native `bort-capabilities` extension and its internal modules.
+- `src/cli.ts` — application entry point composing core and capabilities.
+
+Core does not import capabilities and remains usable without the bundle.
+
 ## Tasks
 
 The native `bort-capabilities` extension supplies tasks. The core engine handles generic conversations, persistence, execution providers, and attachment without knowing task or worker policy. The application installs one capability bundle; its task conversations and model calls stay on the coordinator, while coding tools execute on `bort-worker` through pi-env over Tailscale SSH.

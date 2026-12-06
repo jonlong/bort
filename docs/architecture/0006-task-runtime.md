@@ -12,20 +12,22 @@ The core provides storage, models, generic conversations, execution-provider bin
 
 The capability provides task identity, ownership, metadata, delegation policy, worker integration, and task-specific commands. The application entry point `src/cli.ts` composes the core with the bundle; core modules do not import capability implementations.
 
-Pi Durable's native extension contains the bundle's tools, prompt sections, hooks when needed, and durable task definitions. Its API does not supply environment selection or client commands. `src/engine/addon.ts` therefore pairs that native extension with only the narrow host hooks we need: an environment resolver, command handlers, and resource cleanup. There is one installation point, not a custom plugin framework.
+The source layout expresses this boundary completely: `src/core/` contains runtime, lifecycle, storage/auth support, configuration, instructions, transport/client, and renderers; `src/capabilities/` contains the bundle and its internal modules. Only the application composition entry point remains at `src/cli.ts`. There is no additional engine layer or partially populated engine directory.
+
+Pi Durable's native extension contains the bundle's tools, prompt sections, hooks when needed, and durable task definitions. Its API does not supply environment selection or client commands. `src/core/extension.ts` therefore pairs that native extension with only the narrow host hooks we need: an environment resolver, command handlers, and resource cleanup. There is one installation point, not a custom plugin framework.
 
 | Home | Responsibility |
 | --- | --- |
-| `src/engine/serve.ts` | Domain-agnostic daemon, defaults, native extension installation, and lifetime |
-| `src/engine/environment.ts` | Persist which provider supplies a conversation's environment; reject missing providers |
-| `src/engine/directory-extension.ts` | Generic persistent cwd changes through the selected environment |
-| `src/attachments.ts`, `src/protocol.ts`, `src/client.ts` | Generic conversation attachment, controls, and advertised extension commands |
+| `src/core/serve.ts` | Domain-agnostic daemon, defaults, native extension installation, and lifetime |
+| `src/core/environment.ts` | Persist which provider supplies a conversation's environment; reject missing providers |
+| `src/core/directory-extension.ts` | Generic persistent cwd changes through the selected environment |
+| `src/core/attachments.ts`, `src/core/protocol.ts`, `src/core/client.ts`, `src/core/ui/` | Generic conversation attachment, controls, and advertised extension commands |
 | `src/capabilities/index.ts` | Assemble one native `bort-capabilities` extension and its host hooks |
 | `src/capabilities/tasks/` | Task creation receipts, metadata, and native background ownership |
 | `src/capabilities/task-tools.ts` | Delegation tool and coordinator policy |
 | `src/capabilities/execution/` | Task workspace placement and coordinator-side adapter to the worker |
 | `src/capabilities/config.ts`, `src/capabilities/cli.ts` | Worker configuration and application CLI bindings |
-| `src/instructions.ts` | Coordinator-local global steering; environment-local project steering |
+| `src/core/instructions.ts` | Coordinator-local global steering; environment-local project steering |
 
 Core clients/renderers contain no `/task` implementation. They display advertised command descriptions and invoke commands through one generic request/result path. The capability owns `/task` semantics and its response text. The capability's `task-attach` command validates task identity and returns a conversation ID; the core then attaches to that conversation normally.
 
@@ -82,7 +84,7 @@ Native dependency types remain deliberately visible at those contracts. We do no
 
 Validation harnesses are local development artifacts and are not committed. Eleven local automated tests pass on the worker, including core operation without capabilities, rejection of missing external execution providers, delegation, generic command/attachment routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, and instruction/key selection.
 
-Isolated live acceptance was rerun after the capability-boundary revision. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
+Isolated live acceptance was rerun after the capability-boundary revision and again after completing the `core/` layout. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
 
 Before the boundary revision, human-operated worker replacement through hwat's existing `just bort-worker-reset` also passed: changed identity was authenticated, in-flight work failed without repetition, old files disappeared, and the same task restored its missing cwd and recreated a marker from retained conversation context. The worker adapter and native ownership behavior are unchanged by this revision; another VM reset was not requested or performed.
 

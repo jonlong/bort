@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { defineDoc, type EnvTarget, type Tx, type ConversationId } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import type { EngineAddon } from "./addon.js";
+import type { ExtensionInstallation } from "./extension.js";
 
 // The core knows which extension supplies an environment, not how that environment is provided.
 const EnvironmentBinding = defineDoc<{ provider: string }>({
@@ -11,13 +11,13 @@ const EnvironmentBinding = defineDoc<{ provider: string }>({
 export async function bindEnvironment(tx: Tx, id: ConversationId, provider: string): Promise<void> {
   (await tx.doc(EnvironmentBinding, id)).provider = provider;
 }
-export async function resolveEnvironment(target: EnvTarget, context: Context, addon: EngineAddon | undefined, localCwd: string) {
+export async function resolveEnvironment(target: EnvTarget, context: Context, installation: ExtensionInstallation | undefined, localCwd: string) {
   const binding = await target.read.snapshot(EnvironmentBinding, target.conversationId, context);
   if (!binding || binding.provider === "local") return new NodeExecutionEnv({ cwd: target.cwd ?? localCwd });
-  if (addon?.extension.name !== binding.provider || !addon.environment) {
+  if (installation?.extension.name !== binding.provider || !installation.environment) {
     throw new Error(`Execution provider is not installed: ${binding.provider}`);
   }
-  const env = await addon.environment(target, context);
+  const env = await installation.environment(target, context);
   if (!env) throw new Error(`Execution provider did not resolve the environment: ${binding.provider}`);
   return env;
 }

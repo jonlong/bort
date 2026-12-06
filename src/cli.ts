@@ -1,21 +1,21 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
-import { runBackup, runRestore } from "./backup.js";
-import { BortClient } from "./client.js";
-import { loadConfig } from "./config.js";
+import { runBackup, runRestore } from "./core/backup.js";
+import { BortClient } from "./core/client.js";
+import { loadConfig } from "./core/config.js";
 import {
   ensureDaemonRunning,
   getDaemonStatus,
   readDaemonLogs,
   restartDaemon,
   stopDaemon,
-} from "./daemon.js";
-import { runLogin } from "./login.js";
-import { runServe } from "./engine/serve.js";
+} from "./core/daemon.js";
+import { runLogin } from "./core/login.js";
+import { runServe } from "./core/serve.js";
 import { createCapabilities } from "./capabilities/index.js";
 import { loadCapabilitiesConfig } from "./capabilities/config.js";
 import { capabilityCli, capabilitiesEnvironmentHelp } from "./capabilities/cli.js";
-import { runPlainUI } from "./ui/plain.js";
-import { runTui } from "./ui/tui.js";
+import { runPlainUI } from "./core/ui/plain.js";
+import { runTui } from "./core/ui/tui.js";
 
 function usage(): void {
   console.log(`Usage: bort [command] [options]
