@@ -5,8 +5,8 @@ import { conversationId } from "./conversation-id.js";
 import type { HostCommand } from "./extension.js";
 import { createLineParser, encodeFrame, type ClientMessage, type ModelInfo, type ServerMessage } from "./protocol.js";
 
-/** Generic conversation attachment; capability identities are resolved outside the engine. */
-export async function resolveAttachment(harness: Harness, root: Conversation,
+/** Resolve the selected conversation; capability identities are resolved outside core. */
+export async function resolveConversation(harness: Harness, root: Conversation,
   id: string | undefined, context: Context): Promise<Conversation> {
   if (id === undefined) return root;
   const conversation = await harness.conversation(conversationId(id), context);
@@ -18,8 +18,8 @@ function send(socket: Socket, message: ServerMessage): void {
   if (!socket.destroyed && socket.writable) socket.write(encodeFrame(message));
 }
 
-/** One socket is one conversation attachment. The daemon owns listening and shutdown. */
-export function createAttachmentServer(options: {
+/** One client connection selects one conversation. serve.ts owns listening and shutdown. */
+export function createConnections(options: {
   harness: Harness; root: Conversation; context: Context; commands?: Record<string, HostCommand>;
   listModels(): Promise<ModelInfo[]>;
 }) {
@@ -29,7 +29,7 @@ export function createAttachmentServer(options: {
     clients.add(socket);
     let stopped = false;
     let stopWatch: (() => Promise<void>) | undefined;
-    let attachment: Promise<Conversation> | undefined;
+    let conversationReady: Promise<Conversation> | undefined;
     const cleanup = () => {
       if (stopped) return;
       stopped = true;
@@ -41,9 +41,9 @@ export function createAttachmentServer(options: {
     const fail = (error: unknown, requestId?: string) => {
       send(socket, { type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
     };
-    const attach = async (id?: string) => {
+    const connectConversation = async (id?: string) => {
       try {
-        const conversation = await resolveAttachment(harness, root, id, context);
+        const conversation = await resolveConversation(harness, root, id, context);
         const watch = await conversation.watch(context);
         stopWatch = () => watch.stop().then(() => {});
         const models = await listModels();
@@ -57,7 +57,7 @@ export function createAttachmentServer(options: {
         return conversation;
       } catch (error) {
         fail(error);
-        // Flush the error before ending, so failed attachment is not mistaken for root attachment.
+        // Flush the error before ending; failed selection must not open the main conversation.
         socket.end();
         throw error;
       }
@@ -69,15 +69,15 @@ export function createAttachmentServer(options: {
         if (!message || typeof message !== "object" || typeof message.type !== "string") throw new Error("Invalid JSON frame");
       } catch (error) { fail(error); return; }
       if (message.type === "attach") {
-        if (attachment) { fail(new Error("Already attached")); return; }
+        if (conversationReady) { fail(new Error("Conversation already selected")); return; }
         if (message.conversationId !== undefined && typeof message.conversationId !== "string") { fail(new Error("Invalid conversation ID")); socket.end(); return; }
-        attachment = attach(message.conversationId);
-        void attachment.catch(() => {});
+        conversationReady = connectConversation(message.conversationId);
+        void conversationReady.catch(() => {});
         return;
       }
-      if (!attachment) { fail(new Error("Attach before sending commands")); return; }
+      if (!conversationReady) { fail(new Error("Select a conversation before sending commands")); return; }
       let conversation: Conversation;
-      try { conversation = await attachment; } catch { return; }
+      try { conversation = await conversationReady; } catch { return; }
       if (stopped) return;
       const requestId = "requestId" in message ? message.requestId : undefined;
       try {

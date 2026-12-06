@@ -10,7 +10,7 @@ import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { createAttachmentServer } from "./attachments.js";
+import { createConnections } from "./connections.js";
 import { createBaseExtension } from "./base-extension.js";
 import type { BortConfig } from "./config.js";
 import { ensureDirs } from "./config.js";
@@ -73,8 +73,8 @@ export async function runServe(config: BortConfig, installation?: ExtensionInsta
   harness.resume();
 
   await removeFileIfExists(config.sockPath);
-  const attachments = createAttachmentServer({ harness, root, commands: installation?.commands, context, listModels: () => listModelInfos(models) });
-  const { server } = attachments;
+  const connections = createConnections({ harness, root, commands: installation?.commands, context, listModels: () => listModelInfos(models) });
+  const { server } = connections;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.sockPath, () => { server.off("error", reject); resolve(); });
@@ -91,7 +91,7 @@ export async function runServe(config: BortConfig, installation?: ExtensionInsta
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`\nReceived ${signal}, shutting down...`);
-    attachments.disconnect();
+    connections.disconnect();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await removeFileIfExists(config.sockPath).catch(() => {});
     await removeFileIfExists(config.pidPath).catch(() => {});

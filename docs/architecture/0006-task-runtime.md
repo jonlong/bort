@@ -8,7 +8,7 @@ All bort capabilities are bundled in **one native Pi Durable extension, `bort-ca
 
 ## Core / capability seam
 
-The core provides storage, models, generic conversations, tool execution through a supplied callback, observation, client attachment, and standard agent ergonomics. It runs without the capability bundle.
+The core provides storage, models, generic conversations, tool execution through a supplied callback, observation, client connections, and standard agent ergonomics. It runs without the capability bundle.
 
 The capability provides task identity, ownership, metadata, delegation policy, worker integration, and task-specific commands. The application entry point `src/cli.ts` composes the core with the bundle; core modules do not import capability implementations.
 
@@ -21,7 +21,7 @@ Pi Durable's native extension contains the bundle's tools, prompt sections, hook
 | `src/core/serve.ts` | Domain-agnostic daemon, defaults, native extension installation, and lifetime |
 | `src/core/extension.ts` | Small installation contract and generic check for missing explicitly requested native extensions |
 | `src/core/directory-extension.ts` | Generic persistent cwd changes through the selected environment |
-| `src/core/attachments.ts`, `src/core/protocol.ts`, `src/core/client.ts`, `src/core/ui/` | Generic conversation attachment, controls, and advertised extension commands |
+| `src/core/connections.ts`, `src/core/protocol.ts`, `src/core/client.ts`, `src/core/ui/` | Client connections, conversation selection, controls, and advertised extension commands |
 | `src/capabilities/index.ts` | Assemble one native `bort-capabilities` extension and its host hooks |
 | `src/capabilities/tasks/` | Task creation receipts, metadata, and native background ownership |
 | `src/capabilities/task-tools.ts` | Delegation tool and coordinator policy |
@@ -86,13 +86,13 @@ Native coding tools operate through `RemoteExecutionEnv`; their implementations 
 
 `set_working_directory` is generic engine functionality. It persists cwd through the selected environment, memoizing the resolved path so replay cannot resolve it against an already-changed directory. Project AGENTS.md discovery follows that environment, never coordinator-local interpretation of remote paths.
 
-## Installation, attachment, and deployment
+## Installation, connections, and deployment
 
-The application prepares the bundle before opening core. Core installs its native definitions, gives Pi Durable its complete environment callback, and calls its runtime initialization hook before recovery starts. Omitting the bundle leaves an ordinary core with a local default callback, generic attachment, and no capability commands.
+The application prepares the bundle before opening core. Core installs its native definitions, gives Pi Durable its complete environment callback, and calls its runtime initialization hook before recovery starts. Omitting the bundle leaves an ordinary core with a local default callback, client connections, and no capability commands.
 
 Clients attach by conversation ID and scope all input, abort, configuration, compaction, reset, continue, and history operations to that conversation. `/task` invokes the capability's command; the model's `start_task` tool uses the same task service. `bort task <id>` uses the capability's identity lookup, then the existing TUI or plain client. Rex supplies terminal panes, not execution transport.
 
-Protocol version 3 advertises extension commands and generic conversation attachment. New clients refuse unsupported commands/attachments against older daemons. Production has not deployed either version of this unmerged slice; deploying requires a verified build and a separately approved restart.
+Protocol version 3 advertises extension commands and conversation selection. New clients refuse unsupported commands/connections against older daemons. Production has not deployed either version of this unmerged slice; deploying requires a verified build and a separately approved restart.
 
 ## Change map
 
@@ -102,9 +102,9 @@ Native dependency types remain deliberately visible at those contracts. We do no
 
 ## Verification and remaining work
 
-Validation harnesses are local development artifacts and are not committed. Twelve local automated tests pass on the worker, including core operation without capabilities, blocking missing explicitly requested native extensions, history access with tools blocked after reopening a task without capabilities, delegation, generic command/attachment routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, and instruction/key selection.
+Validation harnesses are local development artifacts and are not committed. Twelve local automated tests pass on the worker, including core operation without capabilities, blocking missing explicitly requested native extensions, history access with tools blocked after reopening a task without capabilities, delegation, generic command/conversation routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, and instruction/key selection.
 
-Isolated live acceptance was rerun after the capability-boundary revision after completing the `core/` layout, and after moving all environment selection into the extension. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
+Isolated live acceptance was rerun after the capability-boundary revision, after completing the `core/` layout, and after moving all environment selection into the extension. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
 
 Before the boundary revision, human-operated worker replacement through hwat's existing `just bort-worker-reset` also passed: changed identity was authenticated, in-flight work failed without repetition, old files disappeared, and the same task restored its missing cwd and recreated a marker from retained conversation context. The worker adapter and native ownership behavior are unchanged by this revision; another VM reset was not requested or performed.
 
