@@ -8,11 +8,15 @@ Our discipline is to preserve the system's capacity to change as we build it—n
 
 The principles below are lenses for decisions under ambiguity, not a checklist of approved solutions. When they pull in different directions, explain the tradeoff rather than treating one as an absolute rule.
 
-## Prefer many grey-box modules with small interfaces
+## Independently understandable systems, all the way down
 
-Prefer these modules because they facilitate change. A module contains meaningful responsibility behind a small interface, allowing its implementation to evolve without requiring unrelated parts to evolve with it. Its internals remain accessible and understandable when someone needs to investigate or modify them; callers should not need that understanding just to use it.
+Prefer many grey-box modules with small interfaces because they facilitate change. Each system has a coherent responsibility and an explicit contract with its neighbors. You can understand and work on it without understanding their implementations. When you open it up, the same principle applies to the systems inside it.
 
-Contain knowledge, not merely code. An interface that exposes all the assumptions of its implementation spreads the burden of changing those assumptions. Conversely, splitting code into many files is not useful if changing any one of them still requires coordinating changes throughout the others.
+This applies at every scale: execution hosts, services, modules, and their constituent parts. bort and bort-worker are separate systems connected by a remote execution contract, not merely two folders in one application. The same reasoning applies within each of them. Start with responsibilities and contracts; let files, repositories, and deployments express those boundaries rather than define them.
+
+Grey-box means the internals remain accessible and understandable when someone needs to investigate or modify them. Small interfaces let those internals evolve without requiring unrelated systems to evolve with them. Independence does not mean no dependencies; it means depending on an understandable contract rather than a neighbor's internal workings.
+
+Contain knowledge, not merely code. An interface that exposes all the assumptions of its implementation spreads the burden of changing those assumptions. Splitting code into more files or services achieves little if understanding or changing one still requires understanding or coordinating all the others.
 
 The goal is not necessarily fewer concepts in the entire system. It is less knowledge and coordination required to make a change.
 
