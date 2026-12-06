@@ -1,9 +1,9 @@
-import { join } from "node:path";
+import { loadExecutionConfig, executionEnvironmentHelp } from "./execution/index.js";
+import { loadTaskConfig, taskEnvironmentHelp } from "./tasks/index.js";
+
+// Bundle configuration is wiring: each module owns its settings and help text.
+export const capabilitiesEnvironmentHelp = [executionEnvironmentHelp, taskEnvironmentHelp].join("\n");
 
 export function loadCapabilitiesConfig(stateDir: string, env: NodeJS.ProcessEnv = process.env) {
-  return {
-    workerHost: env.BORT_WORKER_HOST || "bort-worker",
-    workerWorkDir: env.BORT_WORKER_WORK_DIR || "/var/tmp/bort-tasks",
-    knownHostsFile: join(stateDir, "worker-known-hosts"),
-  };
+  return { ...loadExecutionConfig(stateDir, env), ...loadTaskConfig(env) };
 }

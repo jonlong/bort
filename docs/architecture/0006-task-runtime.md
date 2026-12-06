@@ -26,13 +26,24 @@ Pi Durable's native extension contains the bundle's tools, prompt sections, hook
 | `src/core/defaults/working-directory.ts` | Chosen persistent cwd tool through the selected environment |
 | `src/core/connections.ts`, `src/core/protocol.ts`, `src/core/client.ts`, `src/core/ui/` | Client connections, conversation selection, controls, and advertised extension commands |
 | `src/extensions/bort-capabilities/index.ts` | Assemble one native `bort-capabilities` extension and its host hooks |
-| `src/extensions/bort-capabilities/tasks/` | Task creation receipts, metadata, and native background ownership |
-| `src/extensions/bort-capabilities/task-tools.ts` | Delegation tool, coordinator identity, and coordinator policy |
+| `src/extensions/bort-capabilities/tasks/index.ts` | Public task API and finished native/tool/command/CLI registrations |
+| `src/extensions/bort-capabilities/tasks/` | Task service, tools, commands, CLI semantics, instructions, configuration, and ownership |
+| `src/extensions/bort-capabilities/coordinator.ts` | Main-agent identity, independent of task availability |
 | `src/extensions/bort-capabilities/execution/` | Task workspace placement and coordinator-side adapter to the worker |
-| `src/extensions/bort-capabilities/config.ts`, `src/extensions/bort-capabilities/cli.ts` | Worker configuration and application CLI bindings |
+| `src/extensions/bort-capabilities/config.ts` | Combine the modules' public configuration and help exports |
 | `src/core/defaults/instructions.ts` | Assemble shared per-request guidance, current directory, and loaded AGENTS.md instructions |
 
 Core clients/renderers contain no `/task` implementation. They display advertised command descriptions and invoke commands through one generic request/result path. The capability owns `/task` semantics and its response text. The capability's `task-attach` command validates task identity and returns a conversation ID; the core then attaches to that conversation normally.
+
+## Modules inside the bundle
+
+`tasks/` is a grey-box module, not another installed extension. Its public `index.ts` supplies start/inspect operations, finished native registrations, command handlers, CLI bindings, configuration, and initialization. Creation receipts, anchors, tool behavior, argument parsing, and task instructions remain inside the module. The bundle does not implement task commands or import private task files.
+
+`execution/` is another grey-box module. Its public `index.ts` supplies the complete environment callback, workspace binding, configuration, and cleanup. The bundle does not construct its private SSH worker connection, and tasks receives a workspace-binding function instead of importing its placement document. The binding remains part of the same native transaction as task creation.
+
+The bundle's `index.ts` and `config.ts` are cables: they connect the public exports of these modules and coordinator identity into one native extension. The application imports only this bundle's public entry point. They are not a plugin loader or a second implementation of task behavior.
+
+A removal check in a temporary worker copy deleted `tasks/` and rewired only the bundle's `index.ts` and `config.ts`. The remaining application typechecked, built, and ran with defaults, coordinator identity, execution support, client connections, and a supplied test model. Task commands and task-specific configuration disappeared. This check used fresh state; retiring or migrating previously saved tasks is a separate operational concern.
 
 ## Execution-host boundary
 
@@ -113,7 +124,7 @@ Native dependency types remain deliberately visible at those contracts. We do no
 
 Validation harnesses are local development artifacts and are not committed. Seventeen local automated tests pass on the worker, including startup with a supplied test provider and no defaults/capabilities, default model/tool/settings assembly, core operation without capabilities, blocking missing explicitly requested native extensions, history access with tools blocked after reopening a task without capabilities, delegation, generic command/conversation routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, per-request instruction assembly, coordinator-only identity, and instruction/key selection.
 
-Isolated live acceptance was rerun after the capability-boundary revision, after completing the `core/` layout, and after moving all environment selection into the extension, and after separating defaults from runtime infrastructure. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
+Isolated live acceptance was rerun after the capability-boundary revision, after completing the `core/` layout, and after moving all environment selection into the extension, and after separating defaults from runtime infrastructure, and after containing the task pedal and its registrations. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
 
 Before the boundary revision, human-operated worker replacement through hwat's existing `just bort-worker-reset` also passed: changed identity was authenticated, in-flight work failed without repetition, old files disappeared, and the same task restored its missing cwd and recreated a marker from retained conversation context. The worker adapter and native ownership behavior are unchanged by this revision; another VM reset was not requested or performed.
 

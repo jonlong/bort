@@ -1,10 +1,10 @@
-import type { BortClient } from "../../core/client.js";
+import type { ConversationCliCommand } from "../../../core/extension.js";
 
-// Application CLI bindings belong to the bundle, not to the generic conversation client.
-export const capabilityCli = {
+// Task command semantics stay with the task module; the bundle registers this export.
+export const taskCli: Record<string, ConversationCliCommand> = {
   task: {
     usage: "task <id>  Attach to a task conversation (--plain and --no-spawn supported)",
-    async conversation(client: BortClient, args: string[]): Promise<{ id: string; args: string[] }> {
+    async conversation(client, args) {
       if (!args[0] || args[0].startsWith("--")) throw new Error("Usage: bort task <id> [--plain] [--no-spawn]");
       const result = await client.runCommand("task-attach", args[0]);
       const data = result.data as { conversationId?: unknown } | undefined;
@@ -13,6 +13,3 @@ export const capabilityCli = {
     },
   },
 };
-
-export const capabilitiesEnvironmentHelp = `  BORT_WORKER_HOST      Tailscale execution host (default: bort-worker)
-  BORT_WORKER_WORK_DIR  Remote task directories (default: /var/tmp/bort-tasks)`;

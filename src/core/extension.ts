@@ -1,6 +1,12 @@
 import type { Context } from "@earendil-works/chord/context";
 import { AgentDoc, defineExtension, hook, ToolTask, type Conversation, type Extension, type Harness, type HarnessOptions, type RegistryReader } from "@earendil-works/pi-durable";
 import type { CommandResult } from "./protocol.js";
+import type { BortClient } from "./client.js";
+
+export type ConversationCliCommand = {
+  usage: string;
+  conversation(client: Pick<BortClient, "runCommand">, args: string[]): Promise<{ id: string; args: string[] }>;
+};
 
 export type HostCommand = {
   description?: string; // Omit for commands that are not offered as slash commands.

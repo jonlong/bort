@@ -13,9 +13,9 @@ import { runLogin } from "./core/login.js";
 import { runServe } from "./core/serve.js";
 import { createDefaults } from "./core/defaults/index.js";
 import { createModelDefaults, defaultsEnvironmentHelp } from "./core/defaults/models.js";
-import { createCapabilities } from "./extensions/bort-capabilities/index.js";
-import { loadCapabilitiesConfig } from "./extensions/bort-capabilities/config.js";
-import { capabilityCli, capabilitiesEnvironmentHelp } from "./extensions/bort-capabilities/cli.js";
+import {
+  createCapabilities, loadCapabilitiesConfig, capabilityCli, capabilitiesEnvironmentHelp,
+} from "./extensions/bort-capabilities/index.js";
 import { runPlainUI } from "./core/ui/plain.js";
 import { runTui } from "./core/ui/tui.js";
 

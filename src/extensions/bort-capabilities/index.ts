@@ -1,39 +1,26 @@
-import { defineExtension, type Harness } from "@earendil-works/pi-durable";
-import type { ExtensionInstallation } from "../../core/extension.js";
-import { createEnvironmentResolver } from "./execution/index.js";
-import { createWorkerExecution } from "./execution/worker.js";
-import { createTaskTool, delegationSection } from "./task-tools.js";
-import { createTasks, type TaskService } from "./tasks/index.js";
-import { TaskAnchor } from "./tasks/ownership.js";
+import { defineExtension } from "@earendil-works/pi-durable";
+import type { ConversationCliCommand, ExtensionInstallation } from "../../core/extension.js";
+import { createExecution } from "./execution/index.js";
+import { createTasks, taskCli } from "./tasks/index.js";
+import { coordinatorSection } from "./coordinator.js";
 import type { loadCapabilitiesConfig } from "./config.js";
 
-/** One native extension for all bort capabilities; modules inside it are not separate plugins. */
+export { loadCapabilitiesConfig, capabilitiesEnvironmentHelp } from "./config.js";
+export const capabilityCli: Record<string, ConversationCliCommand> = { ...taskCli };
+
+/** One native extension. This is wiring, not a second implementation of task behavior. */
 export function createCapabilities(config: ReturnType<typeof loadCapabilitiesConfig>, localCwd: string): ExtensionInstallation {
-  let tasks: TaskService;
-  const startTask = createTaskTool(() => tasks);
-  const worker = createWorkerExecution({ host: config.workerHost, knownHostsFile: config.knownHostsFile });
+  const execution = createExecution({ host: config.workerHost, knownHostsFile: config.knownHostsFile }, localCwd);
+  const tasks = createTasks({ workspaceRoot: config.workerWorkDir, placeWorkspace: execution.placeOnWorker });
   return {
     extension: defineExtension({
       name: "bort-capabilities",
-      tasks: [TaskAnchor], tools: [startTask], sections: [delegationSection],
+      ...tasks.registrations,
+      sections: [coordinatorSection, ...tasks.registrations.sections],
     }),
-    environment: createEnvironmentResolver(worker, localCwd),
-    initialize(harness: Harness) { tasks = createTasks(harness, config.workerWorkDir, startTask); },
-    commands: {
-      task: {
-        description: "Start work on the execution host (/task <work>)",
-        async execute(input, conversation, requestId, context) {
-          const task = await tasks.start(String(conversation.id), { content: input, requestId: `client:${requestId}` }, context);
-          return { message: `Started ${task.id} — attach with bort task ${task.id}`, data: task };
-        },
-      },
-      "task-attach": {
-        async execute(input, _conversation, _requestId, context) {
-          const task = await tasks.inspect(input, context);
-          return { message: task.title, data: { conversationId: task.id } };
-        },
-      },
-    },
-    close: () => worker.close(),
+    environment: execution.environment,
+    initialize: tasks.initialize,
+    commands: tasks.commands,
+    close: execution.close,
   };
 }
