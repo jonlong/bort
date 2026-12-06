@@ -18,6 +18,8 @@ import {
   createLineParser,
   encodeFrame,
   type ClientMessage,
+  type CommandInfo,
+  type CommandResult,
   type EntriesQuery,
   type ModelInfo,
   type ServerMessage,
@@ -47,6 +49,7 @@ export class BortClient {
   #transcriptView: TranscriptView | undefined;
   #models: readonly ModelInfo[] = [];
   #protocolVersion = 1;
+  #commands: readonly CommandInfo[] = [];
   readonly #viewListeners = new Set<ViewListener>();
   readonly #transcriptListeners = new Set<TranscriptListener>();
   readonly #errorListeners = new Set<ErrorListener>();
@@ -57,7 +60,7 @@ export class BortClient {
   readonly #ready: Promise<ConversationView>;
   #settled = false;
 
-  private constructor(socket: Socket, taskId?: string) {
+  private constructor(socket: Socket, conversationId?: string) {
     this.#socket = socket;
     this.#transcript = new ConversationTranscript(
       (query, limit) => this.#fetchEntries(query, limit),
@@ -80,9 +83,10 @@ export class BortClient {
 
       if (msg.type === "snapshot") {
         this.#protocolVersion = msg.protocolVersion ?? 1;
-        if (taskId !== undefined && (this.#protocolVersion < 2 || String(msg.view.conversation.id) !== taskId)) {
+        this.#commands = msg.commands ?? [];
+        if (conversationId !== undefined && (this.#protocolVersion < 3 || String(msg.view.conversation.id) !== conversationId)) {
           this.#settled = true;
-          this.#readyReject(new Error("Daemon did not attach to the requested task; rebuild and restart bort serve"));
+          this.#readyReject(new Error("Daemon did not attach to the requested conversation; rebuild and restart bort serve"));
           socket.destroy();
           return;
         }
@@ -109,11 +113,11 @@ export class BortClient {
           this.#pending.delete(msg.requestId);
           req.resolve(undefined);
         }
-      } else if (msg.type === "task_started") {
+      } else if (msg.type === "command_result") {
         const req = this.#pending.get(msg.requestId);
         if (req) {
           this.#pending.delete(msg.requestId);
-          req.resolve({ id: msg.taskId, title: msg.title });
+          req.resolve(msg.result);
         }
       } else if (msg.type === "entries_result") {
         const req = this.#pending.get(msg.requestId);
@@ -168,10 +172,10 @@ export class BortClient {
     });
   }
 
-  static async connect(sockPath: string, taskId?: string): Promise<BortClient> {
+  static async connect(sockPath: string, conversationId?: string): Promise<BortClient> {
     const socket = createConnection(sockPath);
-    const client = new BortClient(socket, taskId);
-    client.#write({ type: "attach", taskId });
+    const client = new BortClient(socket, conversationId);
+    client.#write({ type: "attach", conversationId });
     await client.#ready;
     return client;
   }
@@ -231,9 +235,11 @@ export class BortClient {
     return requestId;
   }
 
-  startTask(content: string): Promise<{ id: string; title: string }> {
-    if (this.#protocolVersion < 2) return Promise.reject(new Error("Daemon does not support tasks; rebuild and restart bort serve"));
-    return this.#request((requestId) => ({ type: "start_task", content, requestId }));
+  getCommands(): readonly CommandInfo[] { return this.#commands; }
+
+  runCommand(name: string, input: string): Promise<CommandResult> {
+    if (this.#protocolVersion < 3) return Promise.reject(new Error("Daemon does not support extension commands; rebuild and restart bort serve"));
+    return this.#request((requestId) => ({ type: "command", name, input, requestId }));
   }
 
   abort(): void {

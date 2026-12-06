@@ -3,24 +3,21 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, getSupportedThinkingLevels, type Models } from "@earendil-works/pi-ai/models";
 import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { createRegistry, defineExtension, Harness } from "@earendil-works/pi-durable";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
-import { createAttachmentServer } from "./attachments.js";
-import { createBaseExtension } from "./base-extension.js";
-import type { BortConfig } from "./config.js";
-import { ensureDirs } from "./config.js";
-import { FileCredentialStore } from "./credentials.js";
-import { createEnvironmentResolver } from "./execution/index.js";
-import { createDirectoryExtension } from "./execution/directory-extension.js";
-import { createWorkerExecution } from "./execution/worker.js";
-import type { ModelInfo } from "./protocol.js";
-import { createTaskExtension } from "./task-extension.js";
-import { createTasks } from "./tasks/index.js";
-import { TaskAnchor } from "./tasks/ownership.js";
+import { createAttachmentServer } from "../attachments.js";
+import { createBaseExtension } from "../base-extension.js";
+import type { BortConfig } from "../config.js";
+import { ensureDirs } from "../config.js";
+import { FileCredentialStore } from "../credentials.js";
+import { createDirectoryExtension } from "./directory-extension.js";
+import { resolveEnvironment } from "./environment.js";
+import type { EngineAddon, InstallAddon } from "./addon.js";
+import type { ModelInfo } from "../protocol.js";
 
 async function removeFileIfExists(path: string): Promise<void> {
   try { await unlink(path); }
@@ -40,8 +37,8 @@ async function listModelInfos(models: Models): Promise<ModelInfo[]> {
   }));
 }
 
-/** Composition and daemon lifetime. Task management, execution, and attachment own their internals. */
-export async function runServe(config: BortConfig): Promise<void> {
+/** Domain-agnostic daemon. The application may install one native extension with narrow host hooks. */
+export async function runServe(config: BortConfig, install?: InstallAddon): Promise<void> {
   await ensureDirs(config);
   const context = BACKGROUND_CONTEXT;
   const models = createModels({ credentials: new FileCredentialStore(config.authPath) });
@@ -54,11 +51,10 @@ export async function runServe(config: BortConfig): Promise<void> {
   registry.install(createCodingTools({ images }));
   registry.install(createFitImagesExtension(images));
   registry.install(createCodemodeExtension({ sandbox }));
-  registry.install(defineExtension({ name: "bort.task-ownership", tasks: [TaskAnchor] }));
-  const worker = createWorkerExecution({ host: config.workerHost, knownHostsFile: config.workerKnownHostsPath });
+  let addon: EngineAddon | undefined;
   const storage = await openNodeSqliteStorage(config.dbPath);
   const harness = await Harness.open(storage, {
-    models, registry, env: createEnvironmentResolver(config.workDir, worker),
+    models, registry, env: (target, ctx) => resolveEnvironment(target, ctx, addon, config.workDir),
     settings: {
       retry: { maxRetries: 3 },
       compaction: { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000, backgroundTokens: 32768 },
@@ -67,16 +63,16 @@ export async function runServe(config: BortConfig): Promise<void> {
     },
     onReport: report => { console.error(`[bort report:${report.kind}]`, report.error); },
   }, context);
+  addon = install?.(harness);
+  if (addon) registry.install(addon.extension);
   const root = await harness.root(context, {
     agent: { model: { provider: config.providerId, modelId: config.modelId }, cwd: config.workDir },
   });
-  const tasks = createTasks(harness, config.workerWorkDir);
-  registry.install(createTaskExtension(tasks));
-  // Recovery sees the complete registry and the persisted execution placement.
+  // Recovery sees the complete registry and any installed execution provider.
   harness.resume();
 
   await removeFileIfExists(config.sockPath);
-  const attachments = createAttachmentServer({ harness, root, tasks, context, listModels: () => listModelInfos(models) });
+  const attachments = createAttachmentServer({ harness, root, commands: addon?.commands, context, listModels: () => listModelInfos(models) });
   const { server } = attachments;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -99,7 +95,7 @@ export async function runServe(config: BortConfig): Promise<void> {
     await removeFileIfExists(config.sockPath).catch(() => {});
     await removeFileIfExists(config.pidPath).catch(() => {});
     await harness.close(context).catch(error => { console.error("Error closing harness:", error); });
-    worker.close();
+    addon?.close?.();
     await sandbox.close().catch(() => {});
     process.exit(0);
   };

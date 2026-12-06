@@ -1,16 +1,13 @@
 import { posix } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
-import { configure, defineDoc, type ConversationId, type Harness } from "@earendil-works/pi-durable";
+import { configure, defineDoc, type Harness, type ToolRegistration } from "@earendil-works/pi-durable";
+import { conversationId } from "../../engine/conversation-id.js";
+import { bindEnvironment } from "../../engine/environment.js";
 import { placeOnWorker } from "../execution/placement.js";
 import { TaskAnchor } from "./ownership.js";
 
 export type TaskInfo = { id: string; title: string; origin: "user"; sourceId: string };
 
-export function conversationId(value: string): ConversationId {
-  const id = Number(value);
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(id) || id < 1) throw new Error(`Invalid conversation ID: ${value}`);
-  return id as ConversationId;
-}
 export interface TaskService {
   start(sourceId: string, request: { content: string; title?: string; requestId: string }, context: Context): Promise<TaskInfo>;
   inspect(id: string, context: Context): Promise<TaskInfo>;
@@ -27,7 +24,7 @@ const Starts = defineDoc<{ requests: Record<string, { task: TaskInfo; content: s
 export const TASK_INSTRUCTIONS = `You are working in a persistent task conversation. Model calls and durable state live on bort; your coding tools operate on the execution host, not bort. You were started for work requested by the user. Report when done or stuck. Follow-ups continue this same task. After cloning into a subdirectory, use set_working_directory so subsequent tools and project instructions follow that directory. Your workspace is persistent until the worker is reset; if files are missing, recreate them and carry on. Worker isolation does not grant permission for irreversible external actions such as merging or pushing to main.`;
 
 /** All native ownership and transaction details stay behind this task-facing contract. */
-export function createTasks(harness: Harness, workerWorkDir: string): TaskService {
+export function createTasks(harness: Harness, workerWorkDir: string, delegationTool: ToolRegistration): TaskService {
   return {
     async start(sourceId, request, context) {
       if (!request.content.trim() || !request.requestId) throw new Error("Task content and requestId are required");
@@ -46,8 +43,9 @@ export function createTasks(harness: Harness, workerWorkDir: string): TaskServic
         const workspace = posix.join(workerWorkDir, String(child.id));
         await configure(tx, child.id, {
           cwd: workspace, instructions: TASK_INSTRUCTIONS,
-          extensions: { remove: [{ name: "bort.delegation" }] },
+          tools: { remove: [delegationTool] },
         });
+        await bindEnvironment(tx, child.id, "bort-capabilities");
         await placeOnWorker(tx, child.id, workspace);
         const task: TaskInfo = { id: String(child.id), title: request.title?.trim() || request.content.slice(0, 80), origin: "user", sourceId };
         (await tx.doc(TaskMetadata, child.id)).task = task;

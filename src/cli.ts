@@ -10,7 +10,10 @@ import {
   stopDaemon,
 } from "./daemon.js";
 import { runLogin } from "./login.js";
-import { runServe } from "./serve.js";
+import { runServe } from "./engine/serve.js";
+import { createCapabilities } from "./capabilities/index.js";
+import { loadCapabilitiesConfig } from "./capabilities/config.js";
+import { capabilityCli, capabilitiesEnvironmentHelp } from "./capabilities/cli.js";
 import { runPlainUI } from "./ui/plain.js";
 import { runTui } from "./ui/tui.js";
 
@@ -20,7 +23,7 @@ function usage(): void {
 Commands:
   (default)  Attach to the coordinator (auto-starts bort serve if needed)
   chat       Attach to the coordinator (--plain for plain text, --no-spawn to skip auto-start)
-  task <id>  Attach to a task conversation (--plain and --no-spawn supported)
+${Object.values(capabilityCli).map(command => `  ${command.usage}`).join("\n")}
   login      Sign in to GitHub Copilot (device code flow)
   serve      Run the durable coordinator daemon in the foreground
   status     Show daemon status (PID, socket, log path)
@@ -34,16 +37,15 @@ Environment:
   BORT_STATE_DIR  State directory (default: /var/lib/bort)
   BORT_WORK_DIR   Ephemeral working directory (default: /var/tmp/bort-work)
   BORT_MODEL      GitHub Copilot model ID (default: claude-sonnet-5.5)
-  BORT_WORKER_HOST      Tailscale execution host (default: bort-worker)
-  BORT_WORKER_WORK_DIR  Remote task directories (default: /var/tmp/bort-tasks)
+${capabilitiesEnvironmentHelp}
 `);
 }
 
-async function runChat(config: ReturnType<typeof loadConfig>, args: string[], taskId?: string): Promise<void> {
+async function runChat(config: ReturnType<typeof loadConfig>, args: string[], conversationId?: string): Promise<void> {
   if (!args.includes("--no-spawn")) {
     await ensureDaemonRunning(config);
   }
-  const client = await BortClient.connect(config.sockPath, taskId);
+  const client = await BortClient.connect(config.sockPath, conversationId);
   const usePlain = args.includes("--plain") || !process.stdin.isTTY;
   if (usePlain) {
     await runPlainUI(client);
@@ -63,19 +65,26 @@ async function main(): Promise<void> {
     return;
   }
 
+  const capability = Object.hasOwn(capabilityCli, cmd) ? capabilityCli[cmd as keyof typeof capabilityCli] : undefined;
+  if (capability) {
+    if (!rest.includes("--no-spawn")) await ensureDaemonRunning(config);
+    const client = await BortClient.connect(config.sockPath);
+    let target: { id: string; args: string[] };
+    try { target = await capability.conversation(client, rest); }
+    finally { client.close(); }
+    await runChat(config, target.args, target.id);
+    return;
+  }
+
   switch (cmd) {
     case "chat":
       await runChat(config, rest);
-      break;
-    case "task":
-      if (!rest[0] || rest[0].startsWith("--")) throw new Error("Usage: bort task <id> [--plain] [--no-spawn]");
-      await runChat(config, rest.slice(1), rest[0]);
       break;
     case "login":
       await runLogin(config);
       break;
     case "serve":
-      await runServe(config);
+      await runServe(config, harness => createCapabilities(harness, loadCapabilitiesConfig(config.stateDir)));
       break;
     case "status": {
       const status = await getDaemonStatus(config);

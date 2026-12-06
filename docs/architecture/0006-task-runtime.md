@@ -1,30 +1,39 @@
-# 0006: Task Runtime — First Slice
+# 0006: Task Capability — First Slice
 
 ## Context
 
-`0005` sets task behavior and the SSH approach. This record describes the first implementation. Its purpose is to keep task management, conversation attachment, and execution independently understandable and changeable.
+`0004` separates the domain-agnostic engine from capabilities. `0005` sets task behavior and the SSH approach. Tasks are a capability built on the engine's conversation and execution primitives, not a new responsibility of the engine itself.
 
-## System boundary
+All bort capabilities are bundled in **one native Pi Durable extension, `bort-capabilities`**. We are not introducing a plugin loader, discovery mechanism, or independently installable extension for every feature. The modules inside the bundle remain independently understandable without becoming separate plugins.
 
-bort and bort-worker are separate systems. bort owns conversations, model calls, credentials, and durable state. bort-worker provides command and filesystem execution through the pi-env daemon. It does not know what a bort task is. Worker bootstrap remains in `setup.sh --worker` and VM provisioning in hwat; neither is part of the coordinator's connection adapter. Sharing a repository does not make these one deployment.
+## Core / capability seam
 
-No custom worker agent service, task database, or reporting channel is introduced.
+The core provides storage, models, generic conversations, execution-provider binding, observation, client attachment, and standard agent ergonomics. It runs without the capability bundle.
 
-## Contracts and implementation homes
+The capability provides task identity, ownership, metadata, delegation policy, worker integration, and task-specific commands. The application entry point `src/cli.ts` composes the core with the bundle; core modules do not import capability implementations.
 
-| Home | Responsibility | Contract |
-| --- | --- | --- |
-| `src/tasks/index.ts` | Task creation, metadata, request deduplication | `TaskService.start` and `inspect`, using public string IDs |
-| `src/tasks/ownership.ts` | Native durable ownership and initial submission | Registered Pi Durable background anchor |
-| `src/execution/placement.ts` | Persist where a conversation executes | Explicit local/worker placement, distinct from cwd |
-| `src/execution/index.ts` | Route an environment request | Pi Durable environment factory |
-| `src/execution/worker.ts` | Coordinator adapter to the execution host | `WorkerExecution.environment` and `close` |
-| `src/attachments.ts` | Bind one socket to one conversation | Initial attach, then ordinary conversation controls |
-| `src/task-extension.ts` | Agent-facing delegation mechanism and policy | `start_task` and coordinator instructions |
-| `src/instructions.ts` | Obtain steering from the appropriate filesystem | Coordinator-local global instructions; environment-local project instructions |
-| `src/serve.ts` | Compose these systems and own daemon lifetime | Existing serve entry point |
+Pi Durable's native extension contains the bundle's tools, prompt sections, hooks when needed, and durable task definitions. Its API does not supply environment selection or client commands. `src/engine/addon.ts` therefore pairs that native extension with only the narrow host hooks we need: an environment resolver, command handlers, and resource cleanup. There is one installation point, not a custom plugin framework.
 
-These boundaries do not conceal all dependency types. The environment and conversation transport deliberately use Pi Durable contracts. The existing client and renderers also deliberately use its views and transcript utilities.
+| Home | Responsibility |
+| --- | --- |
+| `src/engine/serve.ts` | Domain-agnostic daemon, defaults, native extension installation, and lifetime |
+| `src/engine/environment.ts` | Persist which provider supplies a conversation's environment; reject missing providers |
+| `src/engine/directory-extension.ts` | Generic persistent cwd changes through the selected environment |
+| `src/attachments.ts`, `src/protocol.ts`, `src/client.ts` | Generic conversation attachment, controls, and advertised extension commands |
+| `src/capabilities/index.ts` | Assemble one native `bort-capabilities` extension and its host hooks |
+| `src/capabilities/tasks/` | Task creation receipts, metadata, and native background ownership |
+| `src/capabilities/task-tools.ts` | Delegation tool and coordinator policy |
+| `src/capabilities/execution/` | Task workspace placement and coordinator-side adapter to the worker |
+| `src/capabilities/config.ts`, `src/capabilities/cli.ts` | Worker configuration and application CLI bindings |
+| `src/instructions.ts` | Coordinator-local global steering; environment-local project steering |
+
+Core clients/renderers contain no `/task` implementation. They display advertised command descriptions and invoke commands through one generic request/result path. The capability owns `/task` semantics and its response text. The capability's `task-attach` command validates task identity and returns a conversation ID; the core then attaches to that conversation normally.
+
+## Execution-host boundary
+
+bort and bort-worker are separate systems. bort owns conversations, model calls, credentials, and durable state. bort-worker provides command and filesystem execution through pi-env. It does not know what a bort task is. Worker bootstrap remains in `setup.sh --worker` and VM provisioning in hwat; neither is part of the coordinator adapter.
+
+No custom worker agent service, worker task database, or reporting channel is introduced.
 
 ## Durable task identity
 
@@ -37,46 +46,46 @@ root conversation
       native generation and tool tasks
 ```
 
-Task creation commits the anchor, child conversation, agent configuration, execution placement, metadata, and start receipt together. The anchor then durably checkpoints the initial submission step, submits with a stable request ID, and parks on a retirement signal. The signal is an internal lifetime primitive; this slice does not expose task retirement. Completing an answer leaves the anchor and conversation available for follow-ups.
+Task creation commits the anchor, child conversation, agent configuration, execution-provider binding, workspace placement, metadata, and start receipt together. The native anchor checkpoints initial submission, submits with a stable request ID, and parks on an internal retirement signal. Completing an answer leaves the conversation available for follow-ups; retirement is not exposed in this slice.
 
-A replay of the same start request returns the existing task. The same request ID with different content is rejected. A crash between creation and initial input is recovered by the anchor; a crash after input admission reuses that submission. This is not an exactly-once guarantee for commands or external effects: tool replay and unknown remote outcomes follow the native primitives' semantics.
+Replaying a start request returns the existing task; reusing its ID with different content is rejected. A crash between creation and input is recovered by the anchor. This does not promise exactly-once commands or external effects: tool replay and unknown remote outcomes follow native semantics.
 
-An ordinary abort of the root does not reach the background anchor. An abort in the task pane stops the task conversation's current run, not its persistent identity. Closing a client stops only its observation.
+Root abort does not reach background tasks. Task-pane abort stops that conversation's current run, not its identity. Detaching stops observation only. Task conversations keep the capability extension but omit its delegation tool; the coordinator delegation section is not rendered for worker conversations.
 
-## Remote execution
+## Environment binding and remote execution
 
-Each task has a stable workspace under `BORT_WORKER_WORK_DIR`, default `/var/tmp/bort-tasks/<conversation-id>`. Placement selects the host; agent cwd selects a directory within that host. Directories are organizational boundaries, not separate security sandboxes.
+The core stores a generic provider name, not worker-specific placement. Task conversations bind to `bort-capabilities`, which privately records their stable worker workspace. Root conversations use the local default. If an external provider is absent or cannot resolve an environment, the core refuses execution rather than silently treating it as local.
 
-The worker adapter reads Tailscale's authenticated SSH host keys before resolving an environment. It maintains a dedicated derived known-hosts file and uses pi-env's strict SSH connection. A changed node identity or key set replaces the cached connection. A reset between discovery and connection can fail the operation; the next environment resolution refreshes identity again. Nothing accepts a presented SSH key blindly.
+Each task has a workspace under `BORT_WORKER_WORK_DIR`, default `/var/tmp/bort-tasks/<conversation-id>`. Provider binding selects the execution system; cwd selects a directory within it. Directories share one machine and are not separate security sandboxes.
 
-The native coding tools operate through `RemoteExecutionEnv`; their implementations do not change. Environment resolution recreates a missing workspace. It does not retry unknown mutations or silently execute locally when the worker is unavailable. Lost repository contents remain something the task must reconstruct. Automatic pausing is deferred.
+The capability adapter reads authenticated Tailscale SSH host keys before resolving an environment, maintains a dedicated derived known-hosts file, and uses pi-env's strict SSH connection. Changed node identity or keys replace the cached connection. A reset during connection can fail an operation; later resolution refreshes identity again. No presented key is blindly accepted.
 
-`set_working_directory` persists cwd through the selected environment, including after cloning into a subdirectory. The resolved path is memoized so replay cannot resolve a relative path against an already-changed cwd. Project AGENTS.md discovery follows that environment; it never interprets remote paths through coordinator-local filesystem APIs.
+Native coding tools operate through `RemoteExecutionEnv`; their implementations do not change. Resolution recreates a missing workspace. It does not replay unknown mutations or automatically pause while the worker is unavailable. Lost repository contents remain something the task must reconstruct.
 
-## Attachment and user entry points
+`set_working_directory` is generic engine functionality. It persists cwd through the selected environment, memoizing the resolved path so replay cannot resolve it against an already-changed directory. Project AGENTS.md discovery follows that environment, never coordinator-local interpretation of remote paths.
 
-Clients send an initial `attach` selecting root or a task. The server resolves the task once, then binds all input, abort, configure, compact, reset, continue, and history operations to that conversation.
+## Installation, attachment, and deployment
 
-`bort task <id>` reuses both TUI and plain clients. `/task <work>` bypasses model discretion and calls the same task service as `start_task`. Task creation returns without waiting for worker connectivity or task completion. Rex supplies terminal panes, not task execution transport.
+The application installs the bundle before recovery starts. Omitting the installation callback leaves an ordinary engine with local execution, generic attachment, and no capability commands.
 
-The snapshot advertises protocol version 2. New clients refuse task operations against older daemons rather than silently treating a requested task as the root. Deploying this slice requires rebuilding and restarting the daemon.
+Clients attach by conversation ID and scope all input, abort, configuration, compaction, reset, continue, and history operations to that conversation. `/task` invokes the capability's command; the model's `start_task` tool uses the same task service. `bort task <id>` uses the capability's identity lookup, then the existing TUI or plain client. Rex supplies terminal panes, not execution transport.
+
+Protocol version 3 advertises extension commands and generic conversation attachment. New clients refuse unsupported commands/attachments against older daemons. Production has not deployed either version of this unmerged slice; deploying requires a verified build and a separately approved restart.
 
 ## Change map
 
-A major Pi Durable upgrade directs investigation to task ownership/persistence, environment integration, attachment, and the explicitly native client/view consumers. The agent delegation policy should not need to understand changed transaction or anchor APIs.
+A Pi Durable upgrade directs investigation to the core's runtime/view/environment contracts and the capability's native task/tool implementation. Worker replacement directs investigation to capability execution/configuration and hosting/bootstrap on the other side of the machine boundary. Neither change should require teaching generic client renderers about task policy or SSH.
 
-Replacing bort-worker or moving off hwat directs investigation to infrastructure/bootstrap and `execution/worker.ts`. The task service and client attachment do not need SSH or provisioning knowledge. No general cloud-provider framework is introduced to anticipate that replacement.
+Native dependency types remain deliberately visible at those contracts. We do not create a parallel transcript or task engine just to conceal Pi Durable.
 
 ## Verification and remaining work
 
-Nine local automated tests passed on bort-worker, with a scripted model rather than production credentials. The validation harnesses are retained locally and are not committed. They cover creation through agent tools and sockets, deduplication, SQLite reopen, abort isolation, follow-ups, detach/reattach, environment placement, native coding tools through a separate pi-env daemon process, and instruction/host-key selection.
+Validation harnesses are local development artifacts and are not committed. Eleven local automated tests pass on the worker, including core operation without capabilities, rejection of missing external execution providers, delegation, generic command/attachment routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, and instruction/key selection.
 
-The automated native-tool test uses pi-env's local daemon transport on the worker. Separate live acceptance on bort used a temporary database, socket, work directory, and coordinator-local credential copy. It verified native write/edit/read/bash over Tailscale SSH, exit/error output, no coordinator-local task file, direct follow-ups, detach/reattach, live model delegation, distinct task workspaces, and task continuity across an isolated daemon restart. The main conversation answered while a remote command remained running. Killing only the temporary coordinator with SIGKILL produced the native interrupted-tool diagnostic; recovery did not replay the long command. A direct remote read confirmed exactly one launch and no completion file.
+Isolated live acceptance was rerun after the capability-boundary revision. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
 
-Live acceptance was explicitly authorized, removed its credential copy at the end, and retained temporary diagnostics/workspaces. It did not restart the production daemon or reset the worker.
+Before the boundary revision, human-operated worker replacement through hwat's existing `just bort-worker-reset` also passed: changed identity was authenticated, in-flight work failed without repetition, old files disappeared, and the same task restored its missing cwd and recreated a marker from retained conversation context. The worker adapter and native ownership behavior are unchanged by this revision; another VM reset was not requested or performed.
 
-Worker replacement acceptance also passed, with a human running hwat's existing `just bort-worker-reset`. The test staged a marker file inside a nested working directory and left a remote command in flight. Replacement changed the Tailscale node identity; the old command failed without being repeated. The adapter authenticated the replacement and changed its file namespace. Direct remote inspection confirmed the old files were gone. A follow-up in the same task restored the missing working directory and recreated a new file using the marker remembered from the original conversation. No coordinator restart, worker-side service, or infrastructure code change was needed.
+Live checks used isolated state, kept credentials on the coordinator, removed credential copies at completion, and did not restart production. No worker service or hwat code change was needed.
 
-The local reset harness observed a human-operated replacement; it contained no provisioning/reset command. Both live checks used isolated state and removed their credential copies on completion. Production deployment remains a separate step.
-
-Attention markers, coordinator-routed follow-ups, task summaries/status inspection beyond the task pane, schedules, multiple workers, and external-effect permissions remain subsequent work per `0005`.
+Attention markers, coordinator-routed follow-ups, broader task views, automatic pausing, schedules, multiple workers, and external-effect permissions remain subsequent work per `0005`.

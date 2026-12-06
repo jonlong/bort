@@ -1,16 +1,16 @@
 import { createServer, type Socket } from "node:net";
 import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, Harness } from "@earendil-works/pi-durable";
-import { conversationId, type TaskService } from "./tasks/index.js";
+import { conversationId } from "./engine/conversation-id.js";
+import type { HostCommand } from "./engine/addon.js";
 import { createLineParser, encodeFrame, type ClientMessage, type ModelInfo, type ServerMessage } from "./protocol.js";
 
-/** Resolve task identity once; conversation controls do not know how tasks are constructed. */
-export async function resolveAttachment(harness: Harness, root: Conversation, tasks: TaskService,
-  taskId: string | undefined, context: Context): Promise<Conversation> {
-  if (taskId === undefined) return root;
-  const task = await tasks.inspect(taskId, context);
-  const conversation = await harness.conversation(conversationId(task.id), context);
-  if (!conversation) throw new Error(`Task conversation is missing: ${taskId}`);
+/** Generic conversation attachment; capability identities are resolved outside the engine. */
+export async function resolveAttachment(harness: Harness, root: Conversation,
+  id: string | undefined, context: Context): Promise<Conversation> {
+  if (id === undefined) return root;
+  const conversation = await harness.conversation(conversationId(id), context);
+  if (!conversation) throw new Error(`Unknown conversation: ${id}`);
   return conversation;
 }
 
@@ -20,10 +20,10 @@ function send(socket: Socket, message: ServerMessage): void {
 
 /** One socket is one conversation attachment. The daemon owns listening and shutdown. */
 export function createAttachmentServer(options: {
-  harness: Harness; root: Conversation; tasks: TaskService; context: Context;
+  harness: Harness; root: Conversation; context: Context; commands?: Record<string, HostCommand>;
   listModels(): Promise<ModelInfo[]>;
 }) {
-  const { harness, root, tasks, context, listModels } = options;
+  const { harness, root, context, listModels } = options;
   const clients = new Set<Socket>();
   const server = createServer(socket => {
     clients.add(socket);
@@ -41,14 +41,16 @@ export function createAttachmentServer(options: {
     const fail = (error: unknown, requestId?: string) => {
       send(socket, { type: "error", requestId, message: error instanceof Error ? error.message : String(error) });
     };
-    const attach = async (taskId?: string) => {
+    const attach = async (id?: string) => {
       try {
-        const conversation = await resolveAttachment(harness, root, tasks, taskId, context);
+        const conversation = await resolveAttachment(harness, root, id, context);
         const watch = await conversation.watch(context);
         stopWatch = () => watch.stop().then(() => {});
         const models = await listModels();
         if (stopped) { await watch.stop(); return conversation; }
-        send(socket, { type: "snapshot", view: watch.value, models, protocolVersion: 2 });
+        const commands = Object.entries(options.commands ?? {}).flatMap(([name, command]) =>
+          command.description ? [{ name, description: command.description }] : []);
+        send(socket, { type: "snapshot", view: watch.value, models, protocolVersion: 3, commands });
         watch.start(async call => {
           if (!stopped && call.kind === "value") send(socket, { type: "ops", ops: call.ops });
         });
@@ -68,8 +70,8 @@ export function createAttachmentServer(options: {
       } catch (error) { fail(error); return; }
       if (message.type === "attach") {
         if (attachment) { fail(new Error("Already attached")); return; }
-        if (message.taskId !== undefined && typeof message.taskId !== "string") { fail(new Error("Invalid task ID")); socket.end(); return; }
-        attachment = attach(message.taskId);
+        if (message.conversationId !== undefined && typeof message.conversationId !== "string") { fail(new Error("Invalid conversation ID")); socket.end(); return; }
+        attachment = attach(message.conversationId);
         void attachment.catch(() => {});
         return;
       }
@@ -80,10 +82,12 @@ export function createAttachmentServer(options: {
       const requestId = "requestId" in message ? message.requestId : undefined;
       try {
         switch (message.type) {
-          case "start_task": {
-            if (typeof message.content !== "string" || typeof requestId !== "string" || !requestId) throw new Error("Task content and requestId are required");
-            const task = await tasks.start(String(conversation.id), { content: message.content, requestId: `client:${requestId}` }, context);
-            send(socket, { type: "task_started", taskId: task.id, title: task.title, requestId });
+          case "command": {
+            if (typeof message.name !== "string" || typeof message.input !== "string" || typeof requestId !== "string" || !requestId) throw new Error("Invalid command request");
+            const command = Object.hasOwn(options.commands ?? {}, message.name) ? options.commands![message.name] : undefined;
+            if (!command) throw new Error(`Command is not installed: ${message.name}`);
+            const result = await command.execute(message.input, conversation, requestId, context);
+            send(socket, { type: "command_result", result, requestId });
             return;
           }
           case "input":
