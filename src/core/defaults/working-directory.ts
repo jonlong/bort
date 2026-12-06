@@ -1,7 +1,7 @@
 import { configure, defineExtension, defineTool } from "@earendil-works/pi-durable";
 
 /** cwd is persisted agent configuration, not a shell's transient `cd`. */
-export function createDirectoryExtension() {
+export function createWorkingDirectory() {
   return defineExtension({
     name: "bort.directory",
     tools: [defineTool({

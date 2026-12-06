@@ -11,6 +11,8 @@ import {
 } from "./core/daemon.js";
 import { runLogin } from "./core/login.js";
 import { runServe } from "./core/serve.js";
+import { createDefaults } from "./core/defaults/index.js";
+import { createModelDefaults, defaultsEnvironmentHelp } from "./core/defaults/models.js";
 import { createCapabilities } from "./capabilities/index.js";
 import { loadCapabilitiesConfig } from "./capabilities/config.js";
 import { capabilityCli, capabilitiesEnvironmentHelp } from "./capabilities/cli.js";
@@ -36,7 +38,7 @@ ${Object.values(capabilityCli).map(command => `  ${command.usage}`).join("\n")}
 Environment:
   BORT_STATE_DIR  State directory (default: /var/lib/bort)
   BORT_WORK_DIR   Ephemeral working directory (default: /var/tmp/bort-work)
-  BORT_MODEL      GitHub Copilot model ID (default: claude-sonnet-5.5)
+${defaultsEnvironmentHelp}
 ${capabilitiesEnvironmentHelp}
 `);
 }
@@ -80,12 +82,17 @@ async function main(): Promise<void> {
     case "chat":
       await runChat(config, rest);
       break;
-    case "login":
-      await runLogin(config);
+    case "login": {
+      const { models, model, loginMethod } = createModelDefaults(config.authPath);
+      await runLogin(config, models, model.provider, loginMethod);
       break;
-    case "serve":
-      await runServe(config, createCapabilities(loadCapabilitiesConfig(config.stateDir), config.workDir));
+    }
+    case "serve": {
+      const defaults = await createDefaults(config);
+      const capabilities = createCapabilities(loadCapabilitiesConfig(config.stateDir), config.workDir);
+      await runServe(config, defaults, capabilities);
       break;
+    }
     case "status": {
       const status = await getDaemonStatus(config);
       if (status.running) {

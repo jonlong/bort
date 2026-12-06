@@ -8,7 +8,9 @@ All bort capabilities are bundled in **one native Pi Durable extension, `bort-ca
 
 ## Core / capability seam
 
-The core provides storage, models, generic conversations, tool execution through a supplied callback, observation, client connections, and standard agent ergonomics. It runs without the capability bundle.
+The core provides runtime infrastructure: storage, generic conversations, tool execution through a supplied callback, observation, client connections, and lifecycle. It receives models, tool definitions, agent settings, and tuning as runtime options rather than making those choices itself. It runs with other supplied options and without the capability bundle.
+
+`core/defaults/` owns our opinionated agent setup: GitHub Copilot and the initial model/login method, shared instructions, the working-directory tool, coding tools, image handling, codemode, retries, compaction, and progress settings. `defaults/index.ts` assembles these choices. They are appliances supplied to the runtime, not hardcoded runtime infrastructure.
 
 The capability provides task identity, ownership, metadata, delegation policy, worker integration, and task-specific commands. The application entry point `src/cli.ts` composes the core with the bundle; core modules do not import capability implementations.
 
@@ -18,16 +20,17 @@ Pi Durable's native extension contains the bundle's tools, prompt sections, hook
 
 | Home | Responsibility |
 | --- | --- |
-| `src/core/serve.ts` | Domain-agnostic daemon, defaults, native extension installation, and lifetime |
+| `src/core/serve.ts` | Runtime infrastructure, supplied options, native extension installation, and lifetime |
 | `src/core/extension.ts` | Small installation contract and generic check for missing explicitly requested native extensions |
-| `src/core/directory-extension.ts` | Generic persistent cwd changes through the selected environment |
+| `src/core/defaults/index.ts`, `models.ts` | Chosen provider/model/login method, tools, images, codemode, and runtime tuning |
+| `src/core/defaults/working-directory.ts` | Chosen persistent cwd tool through the selected environment |
 | `src/core/connections.ts`, `src/core/protocol.ts`, `src/core/client.ts`, `src/core/ui/` | Client connections, conversation selection, controls, and advertised extension commands |
 | `src/capabilities/index.ts` | Assemble one native `bort-capabilities` extension and its host hooks |
 | `src/capabilities/tasks/` | Task creation receipts, metadata, and native background ownership |
 | `src/capabilities/task-tools.ts` | Delegation tool, coordinator identity, and coordinator policy |
 | `src/capabilities/execution/` | Task workspace placement and coordinator-side adapter to the worker |
 | `src/capabilities/config.ts`, `src/capabilities/cli.ts` | Worker configuration and application CLI bindings |
-| `src/core/instructions.ts` | Assemble shared per-request guidance, current directory, and loaded AGENTS.md instructions |
+| `src/core/defaults/instructions.ts` | Assemble shared per-request guidance, current directory, and loaded AGENTS.md instructions |
 
 Core clients/renderers contain no `/task` implementation. They display advertised command descriptions and invoke commands through one generic request/result path. The capability owns `/task` semantics and its response text. The capability's `task-attach` command validates task identity and returns a conversation ID; the core then attaches to that conversation normally.
 
@@ -84,17 +87,17 @@ The capability adapter reads authenticated Tailscale SSH host keys before resolv
 
 Native coding tools operate through `RemoteExecutionEnv`; their implementations do not change. Resolution recreates a missing workspace. It does not replay unknown mutations or automatically pause while the worker is unavailable. Lost repository contents remain something the task must reconstruct.
 
-`set_working_directory` is generic engine functionality. It persists cwd through the selected environment, memoizing the resolved path so replay cannot resolve it against an already-changed directory. Project AGENTS.md discovery follows that environment, never coordinator-local interpretation of remote paths.
+`set_working_directory` is part of our chosen default toolset, not a hardcoded daemon feature. It persists cwd through the selected environment, memoizing the resolved path so replay cannot resolve it against an already-changed directory. Project AGENTS.md discovery follows that environment, never coordinator-local interpretation of remote paths.
 
 ## Shared instructions
 
-`core/instructions.ts` owns both loading and assembling instructions before each model request: shared tool guidance, the current directory, and applicable AGENTS.md files. There is no separate base-extension module or base-extension architectural concept. Pi Durable's prompt sections are the internal mechanism used to deliver those instructions.
+`core/defaults/instructions.ts` owns both loading and assembling instructions before each model request: shared tool guidance, the current directory, and applicable AGENTS.md files. There is no separate base-extension module or base-extension architectural concept. Pi Durable's prompt sections are the internal mechanism used to deliver those instructions.
 
 Shared core instructions are role-neutral. The capability supplies "You are bort, the coordinator and main agent" only to the root conversation. Task agents receive their own task instructions rather than inheriting the coordinator's identity.
 
 ## Installation, connections, and deployment
 
-The application prepares the bundle before opening core. Core installs its native definitions, gives Pi Durable its complete environment callback, and calls its runtime initialization hook before recovery starts. Omitting the bundle leaves an ordinary core with a local default callback, client connections, and no capability commands.
+The application prepares our defaults and the capability bundle before opening core. Core accepts runtime options (models, extensions, initial agent choices, settings, and cleanup), installs the supplied native definitions, gives Pi Durable the capability's complete environment callback, and initializes the bundle before recovery starts. Login similarly receives the chosen provider and login method; it does not choose GitHub Copilot or OAuth internally. Omitting the bundle leaves an ordinary core with a local default callback, client connections, and no capability commands.
 
 Clients attach by conversation ID and scope all input, abort, configuration, compaction, reset, continue, and history operations to that conversation. `/task` invokes the capability's command; the model's `start_task` tool uses the same task service. `bort task <id>` uses the capability's identity lookup, then the existing TUI or plain client. Rex supplies terminal panes, not execution transport.
 
@@ -108,9 +111,9 @@ Native dependency types remain deliberately visible at those contracts. We do no
 
 ## Verification and remaining work
 
-Validation harnesses are local development artifacts and are not committed. Fourteen local automated tests pass on the worker, including core operation without capabilities, blocking missing explicitly requested native extensions, history access with tools blocked after reopening a task without capabilities, delegation, generic command/conversation routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, per-request instruction assembly, coordinator-only identity, and instruction/key selection.
+Validation harnesses are local development artifacts and are not committed. Seventeen local automated tests pass on the worker, including startup with a supplied test provider and no defaults/capabilities, default model/tool/settings assembly, core operation without capabilities, blocking missing explicitly requested native extensions, history access with tools blocked after reopening a task without capabilities, delegation, generic command/conversation routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, per-request instruction assembly, coordinator-only identity, and instruction/key selection.
 
-Isolated live acceptance was rerun after the capability-boundary revision, after completing the `core/` layout, and after moving all environment selection into the extension. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
+Isolated live acceptance was rerun after the capability-boundary revision, after completing the `core/` layout, and after moving all environment selection into the extension, and after separating defaults from runtime infrastructure. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
 
 Before the boundary revision, human-operated worker replacement through hwat's existing `just bort-worker-reset` also passed: changed identity was authenticated, in-flight work failed without repetition, old files disappeared, and the same task restored its missing cwd and recreated a marker from retained conversation context. The worker adapter and native ownership behavior are unchanged by this revision; another VM reset was not requested or performed.
 

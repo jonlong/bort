@@ -10,14 +10,11 @@ export interface BortConfig {
   readonly pidPath: string;
   readonly logPath: string;
   readonly lockPath: string;
-  readonly providerId: "github-copilot";
-  readonly modelId: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): BortConfig {
   const stateDir = env.BORT_STATE_DIR || "/var/lib/bort";
   const workDir = env.BORT_WORK_DIR || "/var/tmp/bort-work";
-  const modelId = env.BORT_MODEL || "claude-sonnet-5.5";
 
   return {
     stateDir,
@@ -28,8 +25,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BortConfig {
     pidPath: join(stateDir, "bort.pid"),
     logPath: join(stateDir, "bort.log"),
     lockPath: join(stateDir, "bort.lock"),
-    providerId: "github-copilot",
-    modelId,
   };
 }
 

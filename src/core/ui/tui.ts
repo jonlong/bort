@@ -1086,12 +1086,11 @@ export async function runTui(client: BortClient): Promise<void> {
         await openModelPicker();
         return true;
       }
-      const defaultProvider = getAgent(client.getTranscript())?.model?.provider ?? "github-copilot";
+      const currentProvider = getAgent(client.getTranscript())?.model?.provider;
       const slash = arg.indexOf("/");
-      const model =
-        slash === -1
-          ? { provider: defaultProvider, modelId: arg }
-          : { provider: arg.slice(0, slash), modelId: arg.slice(slash + 1) };
+      const provider = slash === -1 ? currentProvider : arg.slice(0, slash);
+      if (!provider) throw new Error("No current provider; use /model <provider>/<id>");
+      const model = { provider, modelId: slash === -1 ? arg : arg.slice(slash + 1) };
       await client.configure({ model });
       setStatus(`model → ${model.provider}/${model.modelId}`, "info");
       syncView(client.getTranscript());
