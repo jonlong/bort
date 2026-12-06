@@ -8,17 +8,17 @@ import { TaskAnchor } from "./tasks/ownership.js";
 import type { loadCapabilitiesConfig } from "./config.js";
 
 /** One native extension for all bort capabilities; modules inside it are not separate plugins. */
-export function createCapabilities(harness: Harness, config: ReturnType<typeof loadCapabilitiesConfig>): ExtensionInstallation {
+export function createCapabilities(config: ReturnType<typeof loadCapabilitiesConfig>, localCwd: string): ExtensionInstallation {
   let tasks: TaskService;
   const startTask = createTaskTool(() => tasks);
-  tasks = createTasks(harness, config.workerWorkDir, startTask);
   const worker = createWorkerExecution({ host: config.workerHost, knownHostsFile: config.knownHostsFile });
   return {
     extension: defineExtension({
       name: "bort-capabilities",
       tasks: [TaskAnchor], tools: [startTask], sections: [delegationSection],
     }),
-    environment: createEnvironmentResolver(worker),
+    environment: createEnvironmentResolver(worker, localCwd),
+    initialize(harness: Harness) { tasks = createTasks(harness, config.workerWorkDir, startTask); },
     commands: {
       task: {
         description: "Start work on the execution host (/task <work>)",

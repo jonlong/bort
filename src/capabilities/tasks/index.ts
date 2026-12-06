@@ -2,7 +2,6 @@ import { posix } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { configure, defineDoc, type Harness, type ToolRegistration } from "@earendil-works/pi-durable";
 import { conversationId } from "../../core/conversation-id.js";
-import { bindEnvironment } from "../../core/environment.js";
 import { placeOnWorker } from "../execution/placement.js";
 import { TaskAnchor } from "./ownership.js";
 
@@ -44,8 +43,8 @@ export function createTasks(harness: Harness, workerWorkDir: string, delegationT
         await configure(tx, child.id, {
           cwd: workspace, instructions: TASK_INSTRUCTIONS,
           tools: { remove: [delegationTool] },
+          extensions: { add: [{ name: "bort-capabilities" }] },
         });
-        await bindEnvironment(tx, child.id, "bort-capabilities");
         await placeOnWorker(tx, child.id, workspace);
         const task: TaskInfo = { id: String(child.id), title: request.title?.trim() || request.content.slice(0, 80), origin: "user", sourceId };
         (await tx.doc(TaskMetadata, child.id)).task = task;

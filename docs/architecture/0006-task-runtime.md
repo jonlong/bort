@@ -8,18 +8,18 @@ All bort capabilities are bundled in **one native Pi Durable extension, `bort-ca
 
 ## Core / capability seam
 
-The core provides storage, models, generic conversations, execution-provider binding, observation, client attachment, and standard agent ergonomics. It runs without the capability bundle.
+The core provides storage, models, generic conversations, tool execution through a supplied callback, observation, client attachment, and standard agent ergonomics. It runs without the capability bundle.
 
 The capability provides task identity, ownership, metadata, delegation policy, worker integration, and task-specific commands. The application entry point `src/cli.ts` composes the core with the bundle; core modules do not import capability implementations.
 
 The source layout expresses this boundary completely: `src/core/` contains runtime, lifecycle, storage/auth support, configuration, instructions, transport/client, and renderers; `src/capabilities/` contains the bundle and its internal modules. Only the application composition entry point remains at `src/cli.ts`. There is no additional engine layer or partially populated engine directory.
 
-Pi Durable's native extension contains the bundle's tools, prompt sections, hooks when needed, and durable task definitions. Its API does not supply environment selection or client commands. `src/core/extension.ts` therefore pairs that native extension with only the narrow host hooks we need: an environment resolver, command handlers, and resource cleanup. There is one installation point, not a custom plugin framework.
+Pi Durable's native extension contains the bundle's tools, prompt sections, hooks when needed, and durable task definitions. Its API does not supply environment selection or client commands. `src/core/extension.ts` therefore pairs that native extension with only the narrow host hooks we need: a complete environment callback, command handlers, runtime initialization, and resource cleanup. There is one installation point, not a custom plugin framework.
 
 | Home | Responsibility |
 | --- | --- |
 | `src/core/serve.ts` | Domain-agnostic daemon, defaults, native extension installation, and lifetime |
-| `src/core/environment.ts` | Persist which provider supplies a conversation's environment; reject missing providers |
+| `src/core/extension.ts` | Small installation contract and generic check for missing explicitly requested native extensions |
 | `src/core/directory-extension.ts` | Generic persistent cwd changes through the selected environment |
 | `src/core/attachments.ts`, `src/core/protocol.ts`, `src/core/client.ts`, `src/core/ui/` | Generic conversation attachment, controls, and advertised extension commands |
 | `src/capabilities/index.ts` | Assemble one native `bort-capabilities` extension and its host hooks |
@@ -48,17 +48,37 @@ root conversation
       native generation and tool tasks
 ```
 
-Task creation commits the anchor, child conversation, agent configuration, execution-provider binding, workspace placement, metadata, and start receipt together. The native anchor checkpoints initial submission, submits with a stable request ID, and parks on an internal retirement signal. Completing an answer leaves the conversation available for follow-ups; retirement is not exposed in this slice.
+Task creation commits the anchor, child conversation, agent configuration, workspace placement, metadata, and start receipt together. The native anchor checkpoints initial submission, submits with a stable request ID, and parks on an internal retirement signal. Completing an answer leaves the conversation available for follow-ups; retirement is not exposed in this slice.
 
 Replaying a start request returns the existing task; reusing its ID with different content is rejected. A crash between creation and input is recovered by the anchor. This does not promise exactly-once commands or external effects: tool replay and unknown remote outcomes follow native semantics.
 
 Root abort does not reach background tasks. Task-pane abort stops that conversation's current run, not its identity. Detaching stops observation only. Task conversations keep the capability extension but omit its delegation tool; the coordinator delegation section is not rendered for worker conversations.
 
-## Environment binding and remote execution
+## Choosing the environment and remote execution
 
-The core stores a generic provider name, not worker-specific placement. Task conversations bind to `bort-capabilities`, which privately records their stable worker workspace. Root conversations use the local default. If an external provider is absent or cannot resolve an environment, the core refuses execution rather than silently treating it as local.
+Core and capabilities are separate grey-box modules. Core accepts the extension's complete environment callback and passes it directly to Pi Durable. It does not resolve an execution provider, inspect placement records, or choose machines for individual conversations. The former `core/environment.ts` router and its provider-binding document have been removed.
 
-Each task has a workspace under `BORT_WORKER_WORK_DIR`, default `/var/tmp/bort-tasks/<conversation-id>`. Provider binding selects the execution system; cwd selects a directory within it. Directories share one machine and are not separate security sandboxes.
+The extension's callback reads its own placement records. It supplies local execution for ordinary conversations and worker execution for task conversations. A future machine choice belongs here, not in core.
+
+```text
+Application startup
+  prepare the capability bundle
+  core opens Pi Durable with:
+    the supplied environment callback, or its local default
+  initialize the bundle's runtime-dependent services
+  resume work
+
+Tool execution
+  Pi Durable calls the supplied callback
+    capabilities read their own conversation placement
+      local conversation -> local environment
+      worker conversation -> worker adapter -> remote environment
+  Pi Durable runs the tool through the returned environment
+```
+
+Missing-extension safety is separate from choosing a machine. Task conversations explicitly request `bort-capabilities` in native agent configuration. Core's generic pre-tool check blocks work when an explicitly requested extension is missing. It checks native extension names against the registry, not capability documents. Without the bundle, ordinary conversations still run locally; existing task history remains readable but its tools are blocked. Worker errors propagate from the extension callback and never trigger local retry.
+
+Each task has a workspace under `BORT_WORKER_WORK_DIR`, default `/var/tmp/bort-tasks/<conversation-id>`. The extension selects the machine; cwd selects a directory within it. Directories share one machine and are not separate security sandboxes.
 
 The capability adapter reads authenticated Tailscale SSH host keys before resolving an environment, maintains a dedicated derived known-hosts file, and uses pi-env's strict SSH connection. Changed node identity or keys replace the cached connection. A reset during connection can fail an operation; later resolution refreshes identity again. No presented key is blindly accepted.
 
@@ -68,7 +88,7 @@ Native coding tools operate through `RemoteExecutionEnv`; their implementations 
 
 ## Installation, attachment, and deployment
 
-The application installs the bundle before recovery starts. Omitting the installation callback leaves an ordinary engine with local execution, generic attachment, and no capability commands.
+The application prepares the bundle before opening core. Core installs its native definitions, gives Pi Durable its complete environment callback, and calls its runtime initialization hook before recovery starts. Omitting the bundle leaves an ordinary core with a local default callback, generic attachment, and no capability commands.
 
 Clients attach by conversation ID and scope all input, abort, configuration, compaction, reset, continue, and history operations to that conversation. `/task` invokes the capability's command; the model's `start_task` tool uses the same task service. `bort task <id>` uses the capability's identity lookup, then the existing TUI or plain client. Rex supplies terminal panes, not execution transport.
 
@@ -76,15 +96,15 @@ Protocol version 3 advertises extension commands and generic conversation attach
 
 ## Change map
 
-A Pi Durable upgrade directs investigation to the core's runtime/view/environment contracts and the capability's native task/tool implementation. Worker replacement directs investigation to capability execution/configuration and hosting/bootstrap on the other side of the machine boundary. Neither change should require teaching generic client renderers about task policy or SSH.
+A Pi Durable upgrade directs investigation to the core's runtime/view/callback contracts and the capability's native task/tool implementation. Worker replacement directs investigation to capability execution/configuration and hosting/bootstrap on the other side of the machine boundary. Neither change should require teaching generic client renderers about task policy or SSH.
 
 Native dependency types remain deliberately visible at those contracts. We do not create a parallel transcript or task engine just to conceal Pi Durable.
 
 ## Verification and remaining work
 
-Validation harnesses are local development artifacts and are not committed. Eleven local automated tests pass on the worker, including core operation without capabilities, rejection of missing external execution providers, delegation, generic command/attachment routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, and instruction/key selection.
+Validation harnesses are local development artifacts and are not committed. Twelve local automated tests pass on the worker, including core operation without capabilities, blocking missing explicitly requested native extensions, history access with tools blocked after reopening a task without capabilities, delegation, generic command/attachment routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, and instruction/key selection.
 
-Isolated live acceptance was rerun after the capability-boundary revision and again after completing the `core/` layout. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
+Isolated live acceptance was rerun after the capability-boundary revision after completing the `core/` layout, and after moving all environment selection into the extension. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
 
 Before the boundary revision, human-operated worker replacement through hwat's existing `just bort-worker-reset` also passed: changed identity was authenticated, in-flight work failed without repetition, old files disappeared, and the same task restored its missing cwd and recreated a marker from retained conversation context. The worker adapter and native ownership behavior are unchanged by this revision; another VM reset was not requested or performed.
 

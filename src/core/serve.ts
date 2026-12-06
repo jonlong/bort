@@ -9,14 +9,14 @@ import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit"
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createAttachmentServer } from "./attachments.js";
 import { createBaseExtension } from "./base-extension.js";
 import type { BortConfig } from "./config.js";
 import { ensureDirs } from "./config.js";
 import { FileCredentialStore } from "./credentials.js";
 import { createDirectoryExtension } from "./directory-extension.js";
-import { resolveEnvironment } from "./environment.js";
-import type { ExtensionInstallation, InstallExtension } from "./extension.js";
+import { createExtensionCheck, type ExtensionInstallation } from "./extension.js";
 import type { ModelInfo } from "./protocol.js";
 
 async function removeFileIfExists(path: string): Promise<void> {
@@ -38,7 +38,7 @@ async function listModelInfos(models: Models): Promise<ModelInfo[]> {
 }
 
 /** Domain-agnostic daemon. The application may install one native extension with narrow host hooks. */
-export async function runServe(config: BortConfig, install?: InstallExtension): Promise<void> {
+export async function runServe(config: BortConfig, installation?: ExtensionInstallation): Promise<void> {
   await ensureDirs(config);
   const context = BACKGROUND_CONTEXT;
   const models = createModels({ credentials: new FileCredentialStore(config.authPath) });
@@ -48,13 +48,15 @@ export async function runServe(config: BortConfig, install?: InstallExtension): 
   const registry = createRegistry();
   registry.install(createBaseExtension(config));
   registry.install(createDirectoryExtension());
+  registry.install(createExtensionCheck(registry));
   registry.install(createCodingTools({ images }));
   registry.install(createFitImagesExtension(images));
   registry.install(createCodemodeExtension({ sandbox }));
-  let installation: ExtensionInstallation | undefined;
+  if (installation) registry.install(installation.extension);
   const storage = await openNodeSqliteStorage(config.dbPath);
   const harness = await Harness.open(storage, {
-    models, registry, env: (target, ctx) => resolveEnvironment(target, ctx, installation, config.workDir),
+    models, registry,
+    env: installation?.environment ?? (({ cwd }) => new NodeExecutionEnv({ cwd: cwd ?? config.workDir })),
     settings: {
       retry: { maxRetries: 3 },
       compaction: { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000, backgroundTokens: 32768 },
@@ -63,12 +65,11 @@ export async function runServe(config: BortConfig, install?: InstallExtension): 
     },
     onReport: report => { console.error(`[bort report:${report.kind}]`, report.error); },
   }, context);
-  installation = install?.(harness);
-  if (installation) registry.install(installation.extension);
+  installation?.initialize?.(harness);
   const root = await harness.root(context, {
     agent: { model: { provider: config.providerId, modelId: config.modelId }, cwd: config.workDir },
   });
-  // Recovery sees the complete registry and any installed execution provider.
+  // Recovery starts after the extension's runtime initialization.
   harness.resume();
 
   await removeFileIfExists(config.sockPath);

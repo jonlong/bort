@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { Conversation, Extension, Harness, HarnessOptions } from "@earendil-works/pi-durable";
+import { AgentDoc, defineExtension, hook, ToolTask, type Conversation, type Extension, type Harness, type HarnessOptions, type RegistryReader } from "@earendil-works/pi-durable";
 import type { CommandResult } from "./protocol.js";
 
 export type HostCommand = {
@@ -12,6 +12,21 @@ export type ExtensionInstallation = {
   extension: Extension;
   environment?: HarnessOptions["env"];
   commands?: Record<string, HostCommand>;
+  initialize?(harness: Harness): void;
   close?(): void;
 };
-export type InstallExtension = (harness: Harness) => ExtensionInstallation;
+
+/** Explicitly requested native extensions must be present before tools can run. No domain records are inspected. */
+export function createExtensionCheck(registry: RegistryReader) {
+  return defineExtension({
+    name: "bort.extension-check",
+    hooks: [hook(ToolTask, {
+      beforeTool: async (_call, api, context) => {
+        const agent = await api.snapshot(AgentDoc, api.conversationId, context);
+        const requested = Array.isArray(agent?.extensions) ? agent.extensions : agent?.extensions?.add ?? [];
+        const missing = requested.filter(name => !registry.snapshot().extension(name));
+        if (missing.length) return { block: `Required extensions are not installed: ${missing.join(", ")}` };
+      },
+    })],
+  });
+}

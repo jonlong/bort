@@ -84,7 +84,7 @@ async function main(): Promise<void> {
       await runLogin(config);
       break;
     case "serve":
-      await runServe(config, harness => createCapabilities(harness, loadCapabilitiesConfig(config.stateDir)));
+      await runServe(config, createCapabilities(loadCapabilitiesConfig(config.stateDir), config.workDir));
       break;
     case "status": {
       const status = await getDaemonStatus(config);

@@ -12,7 +12,7 @@ Core does not import capabilities and remains usable without the bundle.
 
 ## Tasks
 
-The native `bort-capabilities` extension supplies tasks. The core engine handles generic conversations, persistence, execution providers, and attachment without knowing task or worker policy. The application installs one capability bundle; its task conversations and model calls stay on the coordinator, while coding tools execute on `bort-worker` through pi-env over Tailscale SSH.
+The native `bort-capabilities` extension supplies tasks. Core handles conversations, persistence, attachment, and tool execution through a supplied environment callback. The extension decides whether that environment is local or on the worker. The application installs one capability bundle; its task conversations and model calls stay on the coordinator, while coding tools execute on `bort-worker` through pi-env over Tailscale SSH.
 
 - Ask bort to do work; it delegates risky work using `start_task`.
 - `/task <work>` forces a task in either client.
