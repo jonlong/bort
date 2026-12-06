@@ -21,6 +21,8 @@ export interface ModelInfo {
 export type EntriesQuery = Omit<EntryQuery, "conversationId">;
 
 export type ClientMessage =
+  | { readonly type: "attach"; readonly conversationId?: string }
+  | { readonly type: "command"; readonly name: string; readonly input: string; readonly requestId: string }
   | {
       readonly type: "input";
       readonly content: string;
@@ -61,10 +63,16 @@ export type ClientMessage =
       readonly requestId: string;
     };
 
+export type CommandResult = { message: string; data?: import("@earendil-works/chord/json").JsonValue };
+export type CommandInfo = { name: string; description: string };
+
 export type ServerMessage =
+  | { readonly type: "command_result"; readonly result: CommandResult; readonly requestId: string }
   | {
       readonly type: "snapshot";
       readonly view: ConversationView;
+      readonly protocolVersion?: number;
+      readonly commands?: readonly CommandInfo[];
       readonly models?: readonly ModelInfo[];
     }
   | {

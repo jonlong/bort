@@ -517,7 +517,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: "hotkeys", description: "Show keyboard shortcuts and commands" },
 ];
 
-const HOTKEYS_HELP = [
+const hotkeysHelp = (commands: readonly SlashCommand[]) => [
   bold(palette.bright("Keyboard shortcuts (native pi defaults)")),
   `  ${palette.cyan("Enter")}         Send message (or steer while busy)`,
   `  ${palette.cyan("Alt+Enter")}     Queue follow-up message while busy`,
@@ -531,7 +531,7 @@ const HOTKEYS_HELP = [
   `  ${palette.cyan("Ctrl+D")}        Detach (bort serve keeps running)`,
   "",
   bold(palette.bright("Slash commands")),
-  ...SLASH_COMMANDS.map((c) => `  ${palette.cyan(`/${c.name.padEnd(11)}`)} ${palette.muted(c.description ?? "")}`),
+  ...commands.map((c) => `  ${palette.cyan(`/${c.name.padEnd(11)}`)} ${palette.muted(c.description ?? "")}`),
 ].join("\n");
 
 class ModelPickerOverlay implements Component, Focusable {
@@ -807,7 +807,8 @@ export async function runTui(client: BortClient): Promise<void> {
 
   const inboxContainer = new Container();
   const editor = new Editor(tui, editorTheme, { paddingX: 1 });
-  editor.setAutocompleteProvider(new CombinedAutocompleteProvider(SLASH_COMMANDS, process.cwd(), null));
+  const commands = [...SLASH_COMMANDS, ...client.getCommands().filter(command => !SLASH_COMMANDS.some(core => core.name === command.name))];
+  editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, process.cwd(), null));
 
   const footerCwd = new Text("", 1, 0);
   const footerLeft = new Text("", 1, 0);
@@ -1075,7 +1076,7 @@ export async function runTui(client: BortClient): Promise<void> {
     localNotice = undefined;
 
     if (cmd === "hotkeys" || cmd === "help") {
-      localNotice = HOTKEYS_HELP;
+      localNotice = hotkeysHelp(commands);
       syncView(client.getTranscript());
       return true;
     }
@@ -1145,6 +1146,13 @@ export async function runTui(client: BortClient): Promise<void> {
         await client.loadEarlier();
       }
       setStatus("loaded earlier history", "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (client.getCommands().some(command => command.name === cmd)) {
+      const result = await client.runCommand(cmd, arg);
+      setStatus(result.message, "info");
       syncView(client.getTranscript());
       return true;
     }
