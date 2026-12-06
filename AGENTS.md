@@ -20,7 +20,17 @@ Contain knowledge, not merely code. An interface that exposes all the assumption
 
 The goal is not necessarily fewer concepts in the entire system. It is less knowledge and coordination required to make a change.
 
-## Make the scope of change legible
+## Use change as a lens for understanding the architecture
+
+Understand the system by imagining changes to it. Mentally remove a module, replace a dependency, or give a component a different implementation, and follow the consequences. A useful grey-box boundary lets you reason about those consequences through a small interface, without understanding the surrounding system in full. Surprising dependencies reveal where the design is less coherent than it appears.
+
+This is not about making every change cheap or anticipating every future. It is about keeping change understandable. Prefer designs where you can explain what would move, what would remain, and why. These thought experiments inform judgment; they do not imply building dynamic loading or performing disruptive changes. Existing data may still need migration.
+
+The file tree presents our model of the system; simulated change tests whether that model is true.
+
+## Make the structure explain the system
+
+Names and directories should let a reader predict responsibilities and the consequences of change. Prefer the job a piece performs over the library mechanism used to implement it. The structure should describe the whole system consistently, not just organize the files touched by the latest feature.
 
 The structure should make it natural to say: “These are the parts I need to investigate.” A maintainer should have an initial map of a change's impact before tracing the whole codebase.
 
