@@ -24,10 +24,10 @@ Pi Durable's native extension contains the bundle's tools, prompt sections, hook
 | `src/core/connections.ts`, `src/core/protocol.ts`, `src/core/client.ts`, `src/core/ui/` | Client connections, conversation selection, controls, and advertised extension commands |
 | `src/capabilities/index.ts` | Assemble one native `bort-capabilities` extension and its host hooks |
 | `src/capabilities/tasks/` | Task creation receipts, metadata, and native background ownership |
-| `src/capabilities/task-tools.ts` | Delegation tool and coordinator policy |
+| `src/capabilities/task-tools.ts` | Delegation tool, coordinator identity, and coordinator policy |
 | `src/capabilities/execution/` | Task workspace placement and coordinator-side adapter to the worker |
 | `src/capabilities/config.ts`, `src/capabilities/cli.ts` | Worker configuration and application CLI bindings |
-| `src/core/instructions.ts` | Coordinator-local global steering; environment-local project steering |
+| `src/core/instructions.ts` | Assemble shared per-request guidance, current directory, and loaded AGENTS.md instructions |
 
 Core clients/renderers contain no `/task` implementation. They display advertised command descriptions and invoke commands through one generic request/result path. The capability owns `/task` semantics and its response text. The capability's `task-attach` command validates task identity and returns a conversation ID; the core then attaches to that conversation normally.
 
@@ -52,7 +52,7 @@ Task creation commits the anchor, child conversation, agent configuration, works
 
 Replaying a start request returns the existing task; reusing its ID with different content is rejected. A crash between creation and input is recovered by the anchor. This does not promise exactly-once commands or external effects: tool replay and unknown remote outcomes follow native semantics.
 
-Root abort does not reach background tasks. Task-pane abort stops that conversation's current run, not its identity. Detaching stops observation only. Task conversations keep the capability extension but omit its delegation tool; the coordinator delegation section is not rendered for worker conversations.
+Root abort does not reach background tasks. Task-pane abort stops that conversation's current run, not its identity. Detaching stops observation only. Task conversations keep the capability extension but omit its delegation tool. Coordinator identity and delegation instructions apply only to the root conversation, independently of where tools execute.
 
 ## Choosing the environment and remote execution
 
@@ -86,6 +86,12 @@ Native coding tools operate through `RemoteExecutionEnv`; their implementations 
 
 `set_working_directory` is generic engine functionality. It persists cwd through the selected environment, memoizing the resolved path so replay cannot resolve it against an already-changed directory. Project AGENTS.md discovery follows that environment, never coordinator-local interpretation of remote paths.
 
+## Shared instructions
+
+`core/instructions.ts` owns both loading and assembling instructions before each model request: shared tool guidance, the current directory, and applicable AGENTS.md files. There is no separate base-extension module or base-extension architectural concept. Pi Durable's prompt sections are the internal mechanism used to deliver those instructions.
+
+Shared core instructions are role-neutral. The capability supplies "You are bort, the coordinator and main agent" only to the root conversation. Task agents receive their own task instructions rather than inheriting the coordinator's identity.
+
 ## Installation, connections, and deployment
 
 The application prepares the bundle before opening core. Core installs its native definitions, gives Pi Durable its complete environment callback, and calls its runtime initialization hook before recovery starts. Omitting the bundle leaves an ordinary core with a local default callback, client connections, and no capability commands.
@@ -102,7 +108,7 @@ Native dependency types remain deliberately visible at those contracts. We do no
 
 ## Verification and remaining work
 
-Validation harnesses are local development artifacts and are not committed. Twelve local automated tests pass on the worker, including core operation without capabilities, blocking missing explicitly requested native extensions, history access with tools blocked after reopening a task without capabilities, delegation, generic command/conversation routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, and instruction/key selection.
+Validation harnesses are local development artifacts and are not committed. Fourteen local automated tests pass on the worker, including core operation without capabilities, blocking missing explicitly requested native extensions, history access with tools blocked after reopening a task without capabilities, delegation, generic command/conversation routing, deduplication, SQLite reopen, abort isolation, follow-ups, native coding tools through pi-env, per-request instruction assembly, coordinator-only identity, and instruction/key selection.
 
 Isolated live acceptance was rerun after the capability-boundary revision, after completing the `core/` layout, and after moving all environment selection into the extension. It verified native tools over Tailscale SSH, workspace placement, error output, no local task file, capability commands, task identity lookup, model delegation, distinct workspaces, follow-ups, detach/reattach, and task continuity across daemon restart. The main conversation remained responsive during remote execution. SIGKILL recovery reported the interrupted command rather than replaying it; direct worker inspection confirmed one launch and no completion file.
 

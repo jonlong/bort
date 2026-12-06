@@ -3,6 +3,25 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { defineExtension, section, type Extension } from "@earendil-works/pi-durable";
+
+const SHARED_INSTRUCTIONS = `Be concise, direct, and accurate.
+Use your tools (read, write, edit, bash, codemode) to inspect files, run commands, and verify changes before claiming results.
+Prefer read over cat/sed, and edit over rewriting whole files when making targeted changes.
+Show file paths clearly when working with files.`;
+
+/** Assemble shared instructions for each model request. Agent roles belong to capabilities. */
+export function createInstructions(stateDir: string): Extension {
+  return defineExtension({
+    // Keep the native registration name stable for saved conversation selections.
+    name: "bort.base",
+    sections: [
+      section("preamble", () => SHARED_INSTRUCTIONS, { tag: false }),
+      section("cwd", input => input.env?.cwd),
+      section("agents_md", (input, context) => loadInstructions(stateDir, input.env, context)),
+    ],
+  });
+}
 
 /** Global steering is coordinator-local; project steering follows the execution environment. */
 export async function loadInstructions(stateDir: string, env: ExecutionEnv | undefined, context: Context): Promise<string | undefined> {

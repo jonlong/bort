@@ -1,8 +1,7 @@
-import { defineTool, section } from "@earendil-works/pi-durable";
-import { Placement } from "./execution/placement.js";
+import { defineTool, section, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
 import type { TaskService } from "./tasks/index.js";
 
-const INSTRUCTIONS = `You coordinate work from bort. Start a task with start_task whenever work could damage its execution host or brings outside code onto it: cloning repositories, installing dependencies, and running project scripts or tests, even for investigation. Reading GitHub through gh is fine locally. Keep your tools, but perform risky work in tasks. Start without asking permission and tell the user in one line, including the task ID and how to attach with bort task <id>. Starting a task does not wait for its result. Questions, planning, and checking existing work usually do not need a new task.`;
+const INSTRUCTIONS = `You are bort, the coordinator and main agent. Start a task with start_task whenever work could damage its execution host or brings outside code onto it: cloning repositories, installing dependencies, and running project scripts or tests, even for investigation. Reading GitHub through gh is fine locally. Keep your tools, but perform risky work in tasks. Start without asking permission and tell the user in one line, including the task ID and how to attach with bort task <id>. Starting a task does not wait for its result. Questions, planning, and checking existing work usually do not need a new task.`;
 
 export function createTaskTool(tasks: () => TaskService) {
   return defineTool({
@@ -17,7 +16,6 @@ export function createTaskTool(tasks: () => TaskService) {
   });
 }
 
-export const delegationSection = section("delegation", async (input, context) => {
-  const placement = await input.read.snapshot(Placement, input.conversationId, context);
-  return placement?.target === "worker" ? undefined : INSTRUCTIONS;
-});
+export const delegationSection = section("delegation", input =>
+  input.conversationId === ROOT_CONVERSATION_ID ? INSTRUCTIONS : undefined,
+);

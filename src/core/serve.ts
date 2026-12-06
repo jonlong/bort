@@ -11,7 +11,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createConnections } from "./connections.js";
-import { createBaseExtension } from "./base-extension.js";
+import { createInstructions } from "./instructions.js";
 import type { BortConfig } from "./config.js";
 import { ensureDirs } from "./config.js";
 import { FileCredentialStore } from "./credentials.js";
@@ -46,7 +46,7 @@ export async function runServe(config: BortConfig, installation?: ExtensionInsta
   const images = await createNodePhotonImages();
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
   const registry = createRegistry();
-  registry.install(createBaseExtension(config));
+  registry.install(createInstructions(config.stateDir));
   registry.install(createDirectoryExtension());
   registry.install(createExtensionCheck(registry));
   registry.install(createCodingTools({ images }));
