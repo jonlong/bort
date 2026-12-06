@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import { configure, defineDoc, type Harness, type ToolRegistration } from "@earendil-works/pi-durable";
-import { conversationId } from "../../core/conversation-id.js";
+import { conversationId } from "../../../core/conversation-id.js";
 import { placeOnWorker } from "../execution/placement.js";
 import { TaskAnchor } from "./ownership.js";
 

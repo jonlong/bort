@@ -1,4 +1,4 @@
-import type { BortClient } from "../core/client.js";
+import type { BortClient } from "../../core/client.js";
 
 // Application CLI bindings belong to the bundle, not to the generic conversation client.
 export const capabilityCli = {

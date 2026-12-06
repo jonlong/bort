@@ -6,7 +6,7 @@
 
 - `src/core/` — runtime infrastructure: lifecycle, storage/auth support, path configuration, client transport, and renderers.
 - `src/core/defaults/` — our agent choices: provider/model and login method, instructions, working-directory tools, coding tools, images, codemode, retries, and compaction.
-- `src/capabilities/` — one native `bort-capabilities` extension and its internal modules.
+- `src/extensions/bort-capabilities/` — one native `bort-capabilities` extension and its internal modules.
 - `src/cli.ts` — application entry point composing core and capabilities.
 
 Core does not import capabilities. Its startup receives runtime options; the application supplies our defaults and the capability bundle. Different agent choices do not require rewriting the daemon or protocol.

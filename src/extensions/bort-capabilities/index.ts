@@ -1,5 +1,5 @@
 import { defineExtension, type Harness } from "@earendil-works/pi-durable";
-import type { ExtensionInstallation } from "../core/extension.js";
+import type { ExtensionInstallation } from "../../core/extension.js";
 import { createEnvironmentResolver } from "./execution/index.js";
 import { createWorkerExecution } from "./execution/worker.js";
 import { createTaskTool, delegationSection } from "./task-tools.js";
