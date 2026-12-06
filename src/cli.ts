@@ -1,18 +1,23 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
-import { runBackup, runRestore } from "./backup.js";
-import { BortClient } from "./client.js";
-import { loadConfig } from "./config.js";
+import { runBackup, runRestore } from "./core/backup.js";
+import { BortClient } from "./core/client.js";
+import { loadConfig } from "./core/config.js";
 import {
   ensureDaemonRunning,
   getDaemonStatus,
   readDaemonLogs,
   restartDaemon,
   stopDaemon,
-} from "./daemon.js";
-import { runLogin } from "./login.js";
-import { runServe } from "./serve.js";
-import { runPlainUI } from "./ui/plain.js";
-import { runTui } from "./ui/tui.js";
+} from "./core/daemon.js";
+import { runLogin } from "./core/login.js";
+import { runServe } from "./core/serve.js";
+import { createDefaults } from "./core/defaults/index.js";
+import { createModelDefaults, defaultsEnvironmentHelp } from "./core/defaults/models.js";
+import {
+  createCapabilities, loadCapabilitiesConfig, capabilityCli, capabilitiesEnvironmentHelp,
+} from "./extensions/bort-capabilities/index.js";
+import { runPlainUI } from "./core/ui/plain.js";
+import { runTui } from "./core/ui/tui.js";
 
 function usage(): void {
   console.log(`Usage: bort [command] [options]
@@ -20,6 +25,7 @@ function usage(): void {
 Commands:
   (default)  Attach to the coordinator (auto-starts bort serve if needed)
   chat       Attach to the coordinator (--plain for plain text, --no-spawn to skip auto-start)
+${Object.values(capabilityCli).map(command => `  ${command.usage}`).join("\n")}
   login      Sign in to GitHub Copilot (device code flow)
   serve      Run the durable coordinator daemon in the foreground
   status     Show daemon status (PID, socket, log path)
@@ -32,15 +38,16 @@ Commands:
 Environment:
   BORT_STATE_DIR  State directory (default: /var/lib/bort)
   BORT_WORK_DIR   Ephemeral working directory (default: /var/tmp/bort-work)
-  BORT_MODEL      GitHub Copilot model ID (default: claude-sonnet-5.5)
+${defaultsEnvironmentHelp}
+${capabilitiesEnvironmentHelp}
 `);
 }
 
-async function runChat(config: ReturnType<typeof loadConfig>, args: string[]): Promise<void> {
+async function runChat(config: ReturnType<typeof loadConfig>, args: string[], conversationId?: string): Promise<void> {
   if (!args.includes("--no-spawn")) {
     await ensureDaemonRunning(config);
   }
-  const client = await BortClient.connect(config.sockPath);
+  const client = await BortClient.connect(config.sockPath, conversationId);
   const usePlain = args.includes("--plain") || !process.stdin.isTTY;
   if (usePlain) {
     await runPlainUI(client);
@@ -60,16 +67,32 @@ async function main(): Promise<void> {
     return;
   }
 
+  const capability = Object.hasOwn(capabilityCli, cmd) ? capabilityCli[cmd as keyof typeof capabilityCli] : undefined;
+  if (capability) {
+    if (!rest.includes("--no-spawn")) await ensureDaemonRunning(config);
+    const client = await BortClient.connect(config.sockPath);
+    let target: { id: string; args: string[] };
+    try { target = await capability.conversation(client, rest); }
+    finally { client.close(); }
+    await runChat(config, target.args, target.id);
+    return;
+  }
+
   switch (cmd) {
     case "chat":
       await runChat(config, rest);
       break;
-    case "login":
-      await runLogin(config);
+    case "login": {
+      const { models, model, loginMethod } = createModelDefaults(config.authPath);
+      await runLogin(config, models, model.provider, loginMethod);
       break;
-    case "serve":
-      await runServe(config);
+    }
+    case "serve": {
+      const defaults = await createDefaults(config);
+      const capabilities = createCapabilities(loadCapabilitiesConfig(config.stateDir), config.workDir);
+      await runServe(config, defaults, capabilities);
       break;
+    }
     case "status": {
       const status = await getDaemonStatus(config);
       if (status.running) {

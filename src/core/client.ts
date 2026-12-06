@@ -18,6 +18,8 @@ import {
   createLineParser,
   encodeFrame,
   type ClientMessage,
+  type CommandInfo,
+  type CommandResult,
   type EntriesQuery,
   type ModelInfo,
   type ServerMessage,
@@ -46,6 +48,8 @@ export class BortClient {
   #view: ConversationView | undefined;
   #transcriptView: TranscriptView | undefined;
   #models: readonly ModelInfo[] = [];
+  #protocolVersion = 1;
+  #commands: readonly CommandInfo[] = [];
   readonly #viewListeners = new Set<ViewListener>();
   readonly #transcriptListeners = new Set<TranscriptListener>();
   readonly #errorListeners = new Set<ErrorListener>();
@@ -56,7 +60,7 @@ export class BortClient {
   readonly #ready: Promise<ConversationView>;
   #settled = false;
 
-  private constructor(socket: Socket) {
+  private constructor(socket: Socket, conversationId?: string) {
     this.#socket = socket;
     this.#transcript = new ConversationTranscript(
       (query, limit) => this.#fetchEntries(query, limit),
@@ -78,6 +82,14 @@ export class BortClient {
       }
 
       if (msg.type === "snapshot") {
+        this.#protocolVersion = msg.protocolVersion ?? 1;
+        this.#commands = msg.commands ?? [];
+        if (conversationId !== undefined && (this.#protocolVersion < 3 || String(msg.view.conversation.id) !== conversationId)) {
+          this.#settled = true;
+          this.#readyReject(new Error("Daemon did not attach to the requested conversation; rebuild and restart bort serve"));
+          socket.destroy();
+          return;
+        }
         this.#view = msg.view;
         if (msg.models) {
           this.#models = msg.models;
@@ -100,6 +112,12 @@ export class BortClient {
         if (req) {
           this.#pending.delete(msg.requestId);
           req.resolve(undefined);
+        }
+      } else if (msg.type === "command_result") {
+        const req = this.#pending.get(msg.requestId);
+        if (req) {
+          this.#pending.delete(msg.requestId);
+          req.resolve(msg.result);
         }
       } else if (msg.type === "entries_result") {
         const req = this.#pending.get(msg.requestId);
@@ -154,9 +172,10 @@ export class BortClient {
     });
   }
 
-  static async connect(sockPath: string): Promise<BortClient> {
+  static async connect(sockPath: string, conversationId?: string): Promise<BortClient> {
     const socket = createConnection(sockPath);
-    const client = new BortClient(socket);
+    const client = new BortClient(socket, conversationId);
+    client.#write({ type: "attach", conversationId });
     await client.#ready;
     return client;
   }
@@ -214,6 +233,13 @@ export class BortClient {
       requestId,
     });
     return requestId;
+  }
+
+  getCommands(): readonly CommandInfo[] { return this.#commands; }
+
+  runCommand(name: string, input: string): Promise<CommandResult> {
+    if (this.#protocolVersion < 3) return Promise.reject(new Error("Daemon does not support extension commands; rebuild and restart bort serve"));
+    return this.#request((requestId) => ({ type: "command", name, input, requestId }));
   }
 
   abort(): void {

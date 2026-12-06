@@ -162,6 +162,13 @@ export async function runPlainUI(client: BortClient): Promise<void> {
     rl.on("line", (line) => {
       const trimmed = line.trim();
       if (!trimmed) return;
+      const match = /^\/(\S+)(?:\s+(.*))?$/.exec(trimmed);
+      if (match && client.getCommands().some(command => command.name === match[1].toLowerCase())) {
+        void client.runCommand(match[1].toLowerCase(), match[2] ?? "")
+          .then(result => console.log(result.message))
+          .catch((err: unknown) => console.error(err instanceof Error ? err.message : String(err)));
+        return;
+      }
       client.send(trimmed);
     });
 

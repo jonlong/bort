@@ -1,17 +1,11 @@
 import { createInterface } from "node:readline/promises";
-import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
-import { createModels } from "@earendil-works/pi-ai/models";
-import { githubCopilotProvider } from "@earendil-works/pi-ai/providers/github-copilot";
+import type { AuthEvent, AuthInteraction, AuthPrompt, AuthType } from "@earendil-works/pi-ai";
+import type { Models } from "@earendil-works/pi-ai/models";
 import type { BortConfig } from "./config.js";
 import { ensureDirs } from "./config.js";
-import { FileCredentialStore } from "./credentials.js";
 
-export async function runLogin(config: BortConfig): Promise<void> {
+export async function runLogin(config: BortConfig, models: Models, providerId: string, method: AuthType): Promise<void> {
   await ensureDirs(config);
-
-  const credentials = new FileCredentialStore(config.authPath);
-  const models = createModels({ credentials });
-  models.setProvider(githubCopilotProvider());
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ac = new AbortController();
@@ -64,8 +58,8 @@ export async function runLogin(config: BortConfig): Promise<void> {
   };
 
   try {
-    console.log(`Logging in to GitHub Copilot (credentials -> ${config.authPath})...`);
-    await models.login(config.providerId, "oauth", interaction, { agentName: "bort" });
+    console.log(`Logging in to ${providerId} (credentials -> ${config.authPath})...`);
+    await models.login(providerId, method, interaction, { agentName: "bort" });
     console.log("Login successful.");
   } finally {
     process.off("SIGINT", onSigInt);
