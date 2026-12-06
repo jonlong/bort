@@ -512,6 +512,7 @@ const SLASH_COMMANDS: SlashCommand[] = [
   { name: "thinking", description: "Show or set thinking level (/thinking <off|minimal|low|medium|high|xhigh|max>)" },
   { name: "compact", description: "Compact context (/compact [instructions])" },
   { name: "new", description: "Start a fresh context (/new [handoff])" },
+  { name: "task", description: "Start work on the execution host (/task <work>)" },
   { name: "continue", description: "Resume an interrupted/failed run" },
   { name: "earlier", description: "Load earlier transcript history" },
   { name: "hotkeys", description: "Show keyboard shortcuts and commands" },
@@ -1125,6 +1126,14 @@ export async function runTui(client: BortClient): Promise<void> {
     if (cmd === "new" || cmd === "reset") {
       await client.reset(arg || undefined);
       setStatus("started new context", "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "task") {
+      if (!arg) throw new Error("Usage: /task <work to do>");
+      const task = await client.startTask(arg);
+      setStatus(`Started ${task.id} — attach with bort task ${task.id}`, "info");
       syncView(client.getTranscript());
       return true;
     }

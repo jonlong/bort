@@ -20,6 +20,7 @@ function usage(): void {
 Commands:
   (default)  Attach to the coordinator (auto-starts bort serve if needed)
   chat       Attach to the coordinator (--plain for plain text, --no-spawn to skip auto-start)
+  task <id>  Attach to a task conversation (--plain and --no-spawn supported)
   login      Sign in to GitHub Copilot (device code flow)
   serve      Run the durable coordinator daemon in the foreground
   status     Show daemon status (PID, socket, log path)
@@ -33,14 +34,16 @@ Environment:
   BORT_STATE_DIR  State directory (default: /var/lib/bort)
   BORT_WORK_DIR   Ephemeral working directory (default: /var/tmp/bort-work)
   BORT_MODEL      GitHub Copilot model ID (default: claude-sonnet-5.5)
+  BORT_WORKER_HOST      Tailscale execution host (default: bort-worker)
+  BORT_WORKER_WORK_DIR  Remote task directories (default: /var/tmp/bort-tasks)
 `);
 }
 
-async function runChat(config: ReturnType<typeof loadConfig>, args: string[]): Promise<void> {
+async function runChat(config: ReturnType<typeof loadConfig>, args: string[], taskId?: string): Promise<void> {
   if (!args.includes("--no-spawn")) {
     await ensureDaemonRunning(config);
   }
-  const client = await BortClient.connect(config.sockPath);
+  const client = await BortClient.connect(config.sockPath, taskId);
   const usePlain = args.includes("--plain") || !process.stdin.isTTY;
   if (usePlain) {
     await runPlainUI(client);
@@ -63,6 +66,10 @@ async function main(): Promise<void> {
   switch (cmd) {
     case "chat":
       await runChat(config, rest);
+      break;
+    case "task":
+      if (!rest[0] || rest[0].startsWith("--")) throw new Error("Usage: bort task <id> [--plain] [--no-spawn]");
+      await runChat(config, rest.slice(1), rest[0]);
       break;
     case "login":
       await runLogin(config);

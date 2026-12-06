@@ -1,0 +1,70 @@
+import { execFile } from "node:child_process";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { promisify } from "node:util";
+import type { Context } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import { RemoteExecutionEnv, sshConnection, type Connection } from "@earendil-works/pi-env";
+
+const exec = promisify(execFile);
+export interface WorkerExecution {
+  environment(workspace: string, cwd: string, context: Context): Promise<ExecutionEnv>;
+  close(): void;
+}
+
+type Peer = { ID: string; HostName: string; DNSName: string; sshHostKeys?: string[] };
+
+/** Trust the tailnet's authenticated host keys, never keys scanned from the SSH endpoint. */
+export function workerIdentity(status: { Peer?: Record<string, Peer> }, host: string): Peer {
+  const peers = Object.values(status.Peer ?? {}).filter(p => p.HostName === host || p.DNSName.replace(/\.$/, "") === host);
+  if (peers.length !== 1 || !peers[0].ID || !peers[0].sshHostKeys?.length) {
+    throw new Error(`No unique Tailscale SSH identity for ${host}`);
+  }
+  const peer = peers[0];
+  if (peer.sshHostKeys!.some(key => !/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp\d+) [A-Za-z0-9+/=]+$/.test(key))) {
+    throw new Error(`Invalid Tailscale SSH host keys for ${host}`);
+  }
+  return peer;
+}
+
+/** Coordinator-side adapter only. Provisioning the execution host is not its responsibility. */
+export function createWorkerExecution(options: { host: string; knownHostsFile: string }): WorkerExecution {
+  let connection: Connection | undefined;
+  let identity = "";
+  let nodeId = "";
+  let closed = false;
+  let pending: Promise<void> = Promise.resolve();
+  const alias = "bort-execution-worker";
+
+  const refresh = async () => {
+    if (closed) throw new Error("Worker execution is closed");
+    const { stdout } = await exec("tailscale", ["status", "--json"], { timeout: 10000, maxBuffer: 4 * 1024 * 1024 });
+    const peer = workerIdentity(JSON.parse(stdout), options.host);
+    const current = JSON.stringify([peer.ID, peer.sshHostKeys]);
+    if (connection && current === identity) return;
+    // This file is exclusively ours. Replacement is atomic and uses only authenticated tailnet keys.
+    await mkdir(dirname(options.knownHostsFile), { recursive: true, mode: 0o700 });
+    const temporary = `${options.knownHostsFile}.tmp`;
+    await writeFile(temporary, peer.sshHostKeys!.map(key => `${alias} ${key}\n`).join(""), { mode: 0o600 });
+    await rename(temporary, options.knownHostsFile);
+    connection?.close();
+    connection = sshConnection({
+      host: options.host, user: "root", knownHostsFile: options.knownHostsFile, hostKeyAlias: alias,
+    }).connection;
+    identity = current;
+    nodeId = peer.ID;
+  };
+
+  return {
+    async environment(workspace, cwd, context) {
+      const next = pending.then(refresh);
+      pending = next.catch(() => {});
+      await next;
+      const env = new RemoteExecutionEnv({ connection: connection!, id: `bort-worker:${nodeId}`, cwd });
+      const made = await env.createDir(workspace, { recursive: true }, context);
+      if (!made.ok) throw new Error(`Cannot prepare worker workspace: ${made.error.message}`);
+      return env;
+    },
+    close() { closed = true; connection?.close(); },
+  };
+}

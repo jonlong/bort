@@ -162,6 +162,14 @@ export async function runPlainUI(client: BortClient): Promise<void> {
     rl.on("line", (line) => {
       const trimmed = line.trim();
       if (!trimmed) return;
+      if (/^\/task(?:\s|$)/.test(trimmed)) {
+        const content = trimmed.slice(5).trim();
+        if (!content) { console.error("Usage: /task <work to do>"); return; }
+        void client.startTask(content)
+          .then(task => console.log(`Started ${task.id} — attach with bort task ${task.id}`))
+          .catch((err: unknown) => console.error(err instanceof Error ? err.message : String(err)));
+        return;
+      }
       client.send(trimmed);
     });
 

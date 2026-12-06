@@ -21,6 +21,8 @@ export interface ModelInfo {
 export type EntriesQuery = Omit<EntryQuery, "conversationId">;
 
 export type ClientMessage =
+  | { readonly type: "attach"; readonly taskId?: string }
+  | { readonly type: "start_task"; readonly content: string; readonly requestId: string }
   | {
       readonly type: "input";
       readonly content: string;
@@ -62,9 +64,11 @@ export type ClientMessage =
     };
 
 export type ServerMessage =
+  | { readonly type: "task_started"; readonly taskId: string; readonly title: string; readonly requestId: string }
   | {
       readonly type: "snapshot";
       readonly view: ConversationView;
+      readonly protocolVersion?: number;
       readonly models?: readonly ModelInfo[];
     }
   | {

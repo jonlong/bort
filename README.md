@@ -2,6 +2,25 @@
 
 `bort` is a personal agent system built on [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-durable), starting with an always-on coordinator that owns the main conversation and accepts attached clients over a local Unix socket.
 
+## Tasks
+
+bort keeps task conversations and model calls on the coordinator; coding tools execute on `bort-worker` through pi-env over Tailscale SSH.
+
+- Ask bort to do work; it delegates risky work using `start_task`.
+- `/task <work>` forces a task in either client.
+- `bort task <id>` opens its conversation in another pane; `--plain` is supported.
+- Type follow-ups in that pane. Detaching leaves work running; Esc stops the current run, not the task's identity.
+
+Each task has a directory under `BORT_WORKER_WORK_DIR` (default `/var/tmp/bort-tasks`) on `BORT_WORKER_HOST` (default `bort-worker`). Directories share one machine, not isolated sandboxes. Task attention markers and passing follow-ups through the coordinator are not part of this first slice.
+
+After updating, rebuild and restart the daemon before using tasks. The worker needs Tailscale SSH with the tailnet rule described in `docs/architecture/0005-tasks.md`. See `0006-task-runtime.md` for technical boundaries and remaining acceptance tests.
+
+## Development verification
+
+Run dependency installation, `npm run typecheck`, and `npm run build` in the worker workspace, not on the durable coordinator. Live acceptance should use separate coordinator state and keep model credentials on bort. Coordinate worker replacement through hwat with anyone using the shared worker.
+
+Validation results are recorded in `docs/architecture/0006-task-runtime.md`; the validation harnesses are local development artifacts, not part of this repository.
+
 ## VM bootstrap (`setup.sh`)
 
 `setup.sh` is an idempotent root bootstrap script for a fresh Debian stable-slim VM:

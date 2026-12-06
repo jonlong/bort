@@ -12,6 +12,9 @@ export interface BortConfig {
   readonly lockPath: string;
   readonly providerId: "github-copilot";
   readonly modelId: string;
+  readonly workerHost: string;
+  readonly workerWorkDir: string;
+  readonly workerKnownHostsPath: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): BortConfig {
@@ -30,6 +33,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BortConfig {
     lockPath: join(stateDir, "bort.lock"),
     providerId: "github-copilot",
     modelId,
+    workerHost: env.BORT_WORKER_HOST || "bort-worker",
+    workerWorkDir: env.BORT_WORKER_WORK_DIR || "/var/tmp/bort-tasks",
+    workerKnownHostsPath: join(stateDir, "worker-known-hosts"),
   };
 }
 
