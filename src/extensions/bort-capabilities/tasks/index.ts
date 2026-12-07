@@ -1,7 +1,7 @@
 import type { Harness } from "@earendil-works/pi-durable";
 import type { HostCommand } from "../../../core/extension.js";
 import type { WorkspaceBinding } from "../execution/index.js";
-import { createTaskService, type TaskService } from "./service.js";
+import { createTaskService, type TaskService, type TaskInfo } from "./service.js";
 import { createTaskTool } from "./tools.js";
 import { delegationSection } from "./instructions.js";
 import { TaskAnchor } from "./ownership.js";
@@ -15,7 +15,7 @@ export function loadTaskConfig(env: NodeJS.ProcessEnv = process.env) {
 }
 
 /** Public task pedal: behavior and finished registrations travel together. */
-export function createTasks(options: { workspaceRoot: string; placeWorkspace: WorkspaceBinding }) {
+export function createTasks(options: { workspaceRoot: string; placeWorkspace: WorkspaceBinding; onTask?: (task: TaskInfo) => Promise<void> }) {
   let service: TaskService | undefined;
   const getService = () => {
     if (!service) throw new Error("Task module is not initialized");
@@ -43,7 +43,7 @@ export function createTasks(options: { workspaceRoot: string; placeWorkspace: Wo
     registrations: { tasks: [TaskAnchor], tools: [startTask], sections: [delegationSection] },
     commands,
     initialize(harness: Harness) {
-      service = createTaskService(harness, options.workspaceRoot, startTask, options.placeWorkspace);
+      service = createTaskService(harness, options.workspaceRoot, startTask, options.placeWorkspace, options.onTask);
     },
     start,
     inspect,

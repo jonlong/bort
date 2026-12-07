@@ -34,6 +34,7 @@ import {
   type MarkdownTheme,
   matchesKey,
   ProcessTerminal,
+  type ProgramStatus,
   ScrollView,
   type SelectItem,
   SelectList,
@@ -804,6 +805,7 @@ export async function runTui(client: BortClient): Promise<void> {
   const loader = new Loader(tui, palette.ember, palette.muted, "Working…");
   loader.stop();
   let loaderActive = false;
+  let lastActivity = "";
 
   const inboxContainer = new Container();
   const editor = new Editor(tui, editorTheme, { paddingX: 1 });
@@ -957,6 +959,17 @@ export async function runTui(client: BortClient): Promise<void> {
     // Animated Loader above editor when working or compacting
     const compacting = Array.isArray(live?.compactions) && live.compactions.length > 0;
     const busy = client.isBusy();
+    const failure = !busy && live?.runFailure;
+    const failed = failure && !["aborted", "reset"].includes(failure.reason);
+    const activity: ProgramStatus = {
+      app: "bort", state: busy || compacting ? "working" : failed ? "error" : "idle",
+      message: busy ? "Working" : compacting ? "Compacting" : failed ? failure.detail || failure.reason : "Ready for your next instruction",
+    };
+    const signature = JSON.stringify(activity);
+    if (signature !== lastActivity) {
+      terminal.setProgramStatus(activity);
+      lastActivity = signature;
+    }
     if (busy || compacting) {
       loader.setMessage(busy ? "Working…" : "Compacting…");
       if (!loaderActive) {
