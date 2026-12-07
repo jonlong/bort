@@ -68,13 +68,13 @@ export type CommandInfo = { name: string; description: string };
 
 export type ServerMessage =
   | { readonly type: "command_result"; readonly result: CommandResult; readonly requestId: string }
-  | { readonly type: "program_status"; readonly status?: import("./ui/program-status.js").ProgramStatus }
+  | { readonly type: "program_status"; readonly status?: import("@earendil-works/pi-tui").ProgramStatus }
   | {
       readonly type: "snapshot";
       readonly view: ConversationView;
       readonly protocolVersion?: number;
       readonly commands?: readonly CommandInfo[];
-      readonly programStatus?: import("./ui/program-status.js").ProgramStatus;
+      readonly programStatus?: import("@earendil-works/pi-tui").ProgramStatus;
       readonly models?: readonly ModelInfo[];
     }
   | {

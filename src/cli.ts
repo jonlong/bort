@@ -52,7 +52,7 @@ async function runChat(config: ReturnType<typeof loadConfig>, args: string[], co
   if (usePlain) {
     await runPlainUI(client);
   } else {
-    await runTui(client, () => client.getProgramStatus());
+    await runTui(client);
   }
 }
 

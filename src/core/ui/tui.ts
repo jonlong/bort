@@ -34,6 +34,7 @@ import {
   type MarkdownTheme,
   matchesKey,
   ProcessTerminal,
+  replaceControlCharacters,
   ScrollView,
   type SelectItem,
   SelectList,
@@ -46,7 +47,6 @@ import {
 } from "@earendil-works/pi-tui";
 import type { BortClient } from "../client.js";
 import type { ModelInfo } from "../protocol.js";
-import { encodeProgramStatus, clearProgramStatus, programStatusText, type ProgramStatus } from "./program-status.js";
 
 // Cinder Peak palette (24-bit ANSI helpers)
 const fg = (hex: string) => {
@@ -788,7 +788,7 @@ class ThinkingPickerOverlay implements Component, Focusable {
  * Knows nothing about sockets or Pi Durable wire deltas—purely renders
  * TranscriptView and forwards user actions to BortClient.
  */
-export async function runTui(client: BortClient, getProgramStatus?: () => ProgramStatus | undefined): Promise<void> {
+export async function runTui(client: BortClient): Promise<void> {
   const terminal = new ProcessTerminal();
   const tui = new TuiAltScreen(terminal, undefined, undefined, { mouse: true, wheelScrollLines: "auto" });
 
@@ -959,22 +959,23 @@ export async function runTui(client: BortClient, getProgramStatus?: () => Progra
     // Animated Loader above editor when working or compacting
     const compacting = Array.isArray(live?.compactions) && live.compactions.length > 0;
     const busy = client.isBusy();
-    const programStatus = getProgramStatus?.();
-    if (programStatus && process.stdout.isTTY) {
-      const report = encodeProgramStatus(programStatus);
-      if (report !== lastProgramStatus) { process.stdout.write(report); lastProgramStatus = report; }
+    const programStatus = client.getProgramStatus();
+    const signature = JSON.stringify(programStatus ?? null);
+    if (signature !== lastProgramStatus) {
+      terminal.setProgramStatus(programStatus ?? { state: "clear" });
+      lastProgramStatus = signature;
     }
     const working = programStatus ? programStatus.state === "working" : busy;
     if (programStatus && ["blocked", "error", "done", "idle"].includes(programStatus.state) && !compacting) {
       if (loaderActive) loader.stop();
       loaderActive = false;
       statusContainer.clear();
-      const label = { blocked: "Waiting", error: "Error", done: "Done", idle: "Idle", working: "Working" }[programStatus.state];
-      const message = programStatus.message ? ` — ${programStatusText(programStatus.message)}` : "";
+      const label = { blocked: "Waiting", error: "Error", done: "Done", idle: "Idle", working: "Working", clear: "" }[programStatus.state];
+      const message = programStatus.message ? ` — ${replaceControlCharacters(programStatus.message)}` : "";
       const text = `${label}${message}`;
       statusContainer.addChild(new Text(programStatus.state === "error" ? palette.red(text) : palette.muted(text), 1, 0));
     } else if (working || compacting) {
-      const workingMessage = programStatus?.message ? programStatusText(programStatus.message) : "Working…";
+      const workingMessage = programStatus?.message ? replaceControlCharacters(programStatus.message) : "Working…";
       loader.setMessage(working ? workingMessage : "Compacting…");
       if (!loaderActive) {
         statusContainer.clear();
@@ -1321,5 +1322,4 @@ export async function runTui(client: BortClient, getProgramStatus?: () => Progra
     tui.start();
     syncView(client.getTranscript());
   });
-  if (lastProgramStatus && process.stdout.isTTY) process.stdout.write(clearProgramStatus);
 }

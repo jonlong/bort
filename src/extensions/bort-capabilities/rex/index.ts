@@ -3,7 +3,8 @@ import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, type Harness } from "@earendil-works/pi-durable";
-import type { TaskInfo } from "../tasks/index.js";
+/** The view adapter needs an identity and label, not task records or behavior. */
+export type TaskView = { id: string; title: string };
 
 const exec = promisify(execFile);
 type View = { opening: boolean; windowId: string | null; blockId: string | null };
@@ -32,7 +33,7 @@ export function createRex(options: { enabled: boolean; stateDir: string; entrypo
     await harness!.commit(async tx => fn(await tx.doc(Bindings)), context);
   };
   const snapshot = () => harness!.snapshot(Bindings, context);
-  const open = async (task: TaskInfo) => {
+  const open = async (task: TaskView) => {
     if (!options.enabled || !options.entrypoint || !harness) return;
     await change(() => {});
     const identity = await call(["whoami", "--json"]);
@@ -80,7 +81,7 @@ export function createRex(options: { enabled: boolean; stateDir: string; entrypo
   };
   return {
     initialize(runtime: Harness) { harness = runtime; },
-    ensureView(task: TaskInfo) {
+    ensureView(task: TaskView) {
       const next = queue.then(() => open(task)).catch(error => { console.error(`[bort rex task ${task.id}] ${error.message}`); });
       queue = next;
       return next;

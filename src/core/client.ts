@@ -49,7 +49,7 @@ export class BortClient {
   #transcriptView: TranscriptView | undefined;
   #models: readonly ModelInfo[] = [];
   #protocolVersion = 1;
-  #programStatus: import("./ui/program-status.js").ProgramStatus | undefined;
+  #programStatus: import("@earendil-works/pi-tui").ProgramStatus | undefined;
   readonly #statusListeners = new Set<() => void>();
   #commands: readonly CommandInfo[] = [];
   readonly #viewListeners = new Set<ViewListener>();

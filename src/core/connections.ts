@@ -2,6 +2,7 @@ import { createServer, type Socket } from "node:net";
 import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, Harness } from "@earendil-works/pi-durable";
 import { conversationId } from "./conversation-id.js";
+import { conversationActivity } from "./activity.js";
 import type { HostCommand, ExtensionInstallation } from "./extension.js";
 import { createLineParser, encodeFrame, type ClientMessage, type ModelInfo, type ServerMessage } from "./protocol.js";
 
@@ -53,20 +54,18 @@ export function createConnections(options: {
         if (stopped) { await watch.stop(); return conversation; }
         const commands = Object.entries(options.commands ?? {}).flatMap(([name, command]) =>
           command.description ? [{ name, description: command.description }] : []);
-        const programStatus = await options.status?.(watch.value, context);
+        const programStatus = await options.status?.(watch.value, context) ?? conversationActivity(watch.value);
         lastStatus = JSON.stringify(programStatus ?? null);
         if (stopped) { await watch.stop(); return conversation; }
         send(socket, { type: "snapshot", view: watch.value, models, protocolVersion: 3, commands, programStatus });
         watch.start(async call => {
           if (stopped || call.kind !== "value") return;
           send(socket, { type: "ops", ops: call.ops });
-          if (options.status) {
-            const status = await options.status(call.value, context);
-            const signature = JSON.stringify(status ?? null);
-            if (!stopped && signature !== lastStatus) {
-              lastStatus = signature;
-              send(socket, { type: "program_status", status });
-            }
+          const status = await options.status?.(call.value, context) ?? conversationActivity(call.value);
+          const signature = JSON.stringify(status);
+          if (!stopped && signature !== lastStatus) {
+            lastStatus = signature;
+            send(socket, { type: "program_status", status });
           }
         });
         return conversation;

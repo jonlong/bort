@@ -8,16 +8,16 @@ This is normal capability wiring, not a separate prototype application. There is
 
 ## Modules and cables
 
-- **`tasks/`** owns descriptive titles, native question tools/replies, task status, and task creation/lifetime. It exports status/input callbacks and an `onTask` notification interface; it does not construct Rex sessions.
+- **`tasks/`** owns descriptive titles, native question tools/replies, question attention, and task creation/lifetime. It exports status/input callbacks and an `onTask` notification interface; it does not construct Rex sessions or map ordinary runtime activity.
 - **`rex/`** owns Rex identity, grouped task views, saved session/window/block bindings, and reuse/rename. It receives task identities/titles, not task documents or lifetime machinery.
 - **The bundle** wires `onTask` to Rex and forwards task status/input callbacks through the core extension interface.
-- **Core** streams generic program-status data and permits a supplied input handler before normal conversation submission. The UI renders a supplied status and reports OSC 7501. Core has no task or Rex-specific branches.
+- **Core** maps native runtime activity, accepts a capability attention override, streams native `ProgramStatus` data, and permits a supplied input handler before normal conversation submission. The UI renders status and calls pi-tui's `ProcessTerminal.setProgramStatus()`. Native pi-tui owns encoding, support detection, reply filtering, and stop cleanup. Core has no task or Rex-specific branches.
 
 Task status comes from native runtime state. Running model/tool work is `working`. A real parked `ask_user` tool is `blocked`, kind `question`. Finished or canceled work is `idle`; failed runs are `error`. `done` is supported by the generic terminal protocol, but unread-result/attention policy is not added here.
 
 ## Questions and titles
 
-`ask_user` commits its native tool intent and parks on a Pi Durable signal. Normal client input delivers the signal when a question is pending; other input uses ordinary conversation admission. The reply is durably retained by the signal and immutable tool result. It is displayed as the question tool's response, not yet as a separate user bubble.
+`ask_user` commits its native tool intent and parks on a Pi Durable signal. Native `callers: ["model"]` restricts it to direct model calls, rather than a parent tool awaiting it in memory. Normal client input delivers the signal when a question is pending; other input uses ordinary conversation admission. A pending call without a task ID is observed through a native document watch, with a bounded wait for that same call. The signal and a request-ID routing receipt commit atomically; the receipt stores only a content digest. Retries remain replies after completion/reopen and cannot answer a later question. Different concurrent answers are rejected rather than silently acknowledged. The reply itself is durably retained by the native signal and immutable tool result, displayed as the question tool's response, not yet as a separate user bubble.
 
 `set_task_title` stores a short descriptive title. Task instructions ask for it near the beginning of work. A title update notifies Rex through the same task event interface, so task behavior does not know how a window is relabeled.
 
@@ -29,7 +29,7 @@ The module saves the Rex host identity and exact session/window/block IDs. Concu
 
 An existing running view is reused and relabeled. An exited/missing view can be replaced within the owned group; its old block is removed only after the replacement exists. Other blocks and sessions are not destroyed. A new Rex host gets new bindings without manipulating the old host.
 
-New task windows do not steal focus. Closing a viewer does not cancel its task. Rex controls icons, badge labels/colors, grouping, and notification preferences. The implementation sends state/title/message, not title-spinning hacks or fabricated progress.
+New task windows do not steal focus. Closing a viewer does not cancel its task. Rex controls icons, badge labels/colors, grouping, and notification preferences. The implementation reports native state/message and sets Rex window labels separately; it does not encode a custom status title, spin titles, or fabricate progress.
 
 ## Configuration
 

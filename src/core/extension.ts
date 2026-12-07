@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { AgentDoc, defineExtension, hook, ToolTask, type Conversation, type Extension, type Harness, type HarnessOptions, type RegistryReader, type ConversationView } from "@earendil-works/pi-durable";
 import type { CommandResult, ClientMessage } from "./protocol.js";
-import type { ProgramStatus } from "./ui/program-status.js";
+import type { ProgramStatus } from "@earendil-works/pi-tui";
 import type { BortClient } from "./client.js";
 
 export type ConversationCliCommand = {
@@ -19,6 +19,7 @@ export type ExtensionInstallation = {
   extension: Extension;
   environment?: HarnessOptions["env"];
   commands?: Record<string, HostCommand>;
+  /** Capability attention override; undefined uses core's ordinary runtime activity. */
   status?(view: ConversationView, context: Context): Promise<ProgramStatus | undefined>;
   input?(conversation: Conversation, input: Extract<ClientMessage, { type: "input" }>, context: Context): Promise<boolean>;
   initialize?(harness: Harness): void;

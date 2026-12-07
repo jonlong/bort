@@ -37,21 +37,11 @@ export function createTasks(options: { workspaceRoot: string; placeWorkspace: Wo
       return { output: [{ type: "text", text: `Task title: ${task.title}` }] };
     },
   });
-  const status: NonNullable<ExtensionInstallation["status"]> = async (view, context) => {
-    const task = await getService().find(String(view.conversation.id), context);
-    const live = view.docs["pi.live"] as LiveState | undefined;
-    const base = { title: task?.title, app: "bort" };
-    if (!live?.run && live?.runFailure) {
-      const stopped = ["aborted", "reset"].includes(live.runFailure.reason);
-      return { ...base, state: stopped ? "idle" : "error", message: stopped ? "Stopped; ready for another instruction" : live.runFailure.detail || live.runFailure.reason };
-    }
-    const question = pendingQuestion(live);
-    if (question?.status === "sleeping") {
-      const details = question.details as { question?: string } | undefined;
-      return { ...base, state: "blocked", kind: "question", message: details?.question || "Waiting for your answer" };
-    }
-    if (live?.run || live?.compactions?.length) return { ...base, state: "working", message: live?.tools?.find(tool => tool.status === "running")?.name ? "Running tools" : "Thinking" };
-    return { ...base, state: "idle", message: "Ready for your next instruction" };
+  const status: NonNullable<ExtensionInstallation["status"]> = async view => {
+    const question = pendingQuestion(view.docs["pi.live"] as LiveState | undefined);
+    if (question?.status !== "sleeping") return undefined;
+    const details = question.details as { question?: string } | undefined;
+    return { app: "bort", state: "blocked", kind: "question", message: details?.question || "Waiting for your answer" };
   };
   const commands: Record<string, HostCommand> = {
     task: {
