@@ -788,7 +788,7 @@ class ThinkingPickerOverlay implements Component, Focusable {
  * Knows nothing about sockets or Pi Durable wire deltas—purely renders
  * TranscriptView and forwards user actions to BortClient.
  */
-export async function runTui(client: BortClient, getProgramStatus?: () => ProgramStatus): Promise<void> {
+export async function runTui(client: BortClient, getProgramStatus?: () => ProgramStatus | undefined): Promise<void> {
   const terminal = new ProcessTerminal();
   const tui = new TuiAltScreen(terminal, undefined, undefined, { mouse: true, wheelScrollLines: "auto" });
 
@@ -1208,6 +1208,7 @@ export async function runTui(client: BortClient, getProgramStatus?: () => Progra
       done = true;
       loader.stop();
       unsubView();
+      unsubStatus();
       unsubErr();
       unsubClose();
       tui.stop();
@@ -1216,6 +1217,7 @@ export async function runTui(client: BortClient, getProgramStatus?: () => Progra
     };
 
     const unsubView = client.subscribeTranscript((view) => syncView(view));
+    const unsubStatus = client.subscribeProgramStatus(() => syncView(client.getTranscript()));
     const unsubErr = client.onError((msg) => {
       setStatus(msg, "error");
       updateFooter(client.getTranscript());

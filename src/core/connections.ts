@@ -2,7 +2,7 @@ import { createServer, type Socket } from "node:net";
 import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, Harness } from "@earendil-works/pi-durable";
 import { conversationId } from "./conversation-id.js";
-import type { HostCommand } from "./extension.js";
+import type { HostCommand, ExtensionInstallation } from "./extension.js";
 import { createLineParser, encodeFrame, type ClientMessage, type ModelInfo, type ServerMessage } from "./protocol.js";
 
 /** Resolve the selected conversation; capability identities are resolved outside core. */
@@ -22,6 +22,8 @@ function send(socket: Socket, message: ServerMessage): void {
 export function createConnections(options: {
   harness: Harness; root: Conversation; context: Context; commands?: Record<string, HostCommand>;
   listModels(): Promise<ModelInfo[]>;
+  status?: ExtensionInstallation["status"];
+  input?: ExtensionInstallation["input"];
 }) {
   const { harness, root, context, listModels } = options;
   const clients = new Set<Socket>();
@@ -30,6 +32,7 @@ export function createConnections(options: {
     let stopped = false;
     let stopWatch: (() => Promise<void>) | undefined;
     let conversationReady: Promise<Conversation> | undefined;
+    let lastStatus = "";
     const cleanup = () => {
       if (stopped) return;
       stopped = true;
@@ -50,9 +53,21 @@ export function createConnections(options: {
         if (stopped) { await watch.stop(); return conversation; }
         const commands = Object.entries(options.commands ?? {}).flatMap(([name, command]) =>
           command.description ? [{ name, description: command.description }] : []);
-        send(socket, { type: "snapshot", view: watch.value, models, protocolVersion: 3, commands });
+        const programStatus = await options.status?.(watch.value, context);
+        lastStatus = JSON.stringify(programStatus ?? null);
+        if (stopped) { await watch.stop(); return conversation; }
+        send(socket, { type: "snapshot", view: watch.value, models, protocolVersion: 3, commands, programStatus });
         watch.start(async call => {
-          if (!stopped && call.kind === "value") send(socket, { type: "ops", ops: call.ops });
+          if (stopped || call.kind !== "value") return;
+          send(socket, { type: "ops", ops: call.ops });
+          if (options.status) {
+            const status = await options.status(call.value, context);
+            const signature = JSON.stringify(status ?? null);
+            if (!stopped && signature !== lastStatus) {
+              lastStatus = signature;
+              send(socket, { type: "program_status", status });
+            }
+          }
         });
         return conversation;
       } catch (error) {
@@ -91,7 +106,9 @@ export function createConnections(options: {
             return;
           }
           case "input":
-            await conversation.submit({ type: "input", content: message.content, whenBusy: message.whenBusy, requestId: message.requestId }, context);
+            if (!await options.input?.(conversation, message, context)) {
+              await conversation.submit({ type: "input", content: message.content, whenBusy: message.whenBusy, requestId: message.requestId }, context);
+            }
             break;
           case "abort": await conversation.abort(context); return;
           case "configure": await conversation.configure({ model: message.model, thinkingLevel: message.thinkingLevel }, context); break;

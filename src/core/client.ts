@@ -49,6 +49,8 @@ export class BortClient {
   #transcriptView: TranscriptView | undefined;
   #models: readonly ModelInfo[] = [];
   #protocolVersion = 1;
+  #programStatus: import("./ui/program-status.js").ProgramStatus | undefined;
+  readonly #statusListeners = new Set<() => void>();
   #commands: readonly CommandInfo[] = [];
   readonly #viewListeners = new Set<ViewListener>();
   readonly #transcriptListeners = new Set<TranscriptListener>();
@@ -84,6 +86,7 @@ export class BortClient {
       if (msg.type === "snapshot") {
         this.#protocolVersion = msg.protocolVersion ?? 1;
         this.#commands = msg.commands ?? [];
+        this.#programStatus = msg.programStatus;
         if (conversationId !== undefined && (this.#protocolVersion < 3 || String(msg.view.conversation.id) !== conversationId)) {
           this.#settled = true;
           this.#readyReject(new Error("Daemon did not attach to the requested conversation; rebuild and restart bort serve"));
@@ -101,6 +104,9 @@ export class BortClient {
         }
         this.#emitView(this.#view);
         this.#emitTranscript(this.#transcriptView);
+      } else if (msg.type === "program_status") {
+        this.#programStatus = msg.status;
+        for (const listener of this.#statusListeners) listener();
       } else if (msg.type === "ops") {
         if (!this.#view) return;
         this.#view = applyImmutable(this.#view, msg.ops);
@@ -233,6 +239,13 @@ export class BortClient {
       requestId,
     });
     return requestId;
+  }
+
+  getProgramStatus() { return this.#programStatus; }
+
+  subscribeProgramStatus(listener: () => void): () => void {
+    this.#statusListeners.add(listener);
+    return () => this.#statusListeners.delete(listener);
   }
 
   getCommands(): readonly CommandInfo[] { return this.#commands; }

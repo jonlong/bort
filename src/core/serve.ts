@@ -60,7 +60,7 @@ export async function runServe(config: BortConfig, runtime: RuntimeOptions, inst
   harness.resume();
 
   await removeFileIfExists(config.sockPath);
-  const connections = createConnections({ harness, root, commands: installation?.commands, context, listModels: () => listModelInfos(models) });
+  const connections = createConnections({ harness, root, commands: installation?.commands, status: installation?.status, input: installation?.input, context, listModels: () => listModelInfos(models) });
   const { server } = connections;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

@@ -17,12 +17,16 @@ The native `bort-capabilities` extension supplies tasks. Core handles conversati
 
 - Ask bort to do work; it delegates risky work using `start_task`.
 - `/task <work>` forces a task in either client.
-- `bort task <id>` opens its conversation in another pane; `--plain` is supported.
+- New tasks open named views under **bort tasks** in Rex when its local server is available. `BORT_REX_TASK_VIEWS=0` disables this.
+- `bort task <id>` still opens its conversation manually; `--plain` is supported.
+- Tasks can use `ask_user` to wait for a decision; type your answer normally in the task view.
 - Type follow-ups in that pane. Detaching leaves work running; Esc stops the current run, not the task's identity.
 
-Each task has a directory under `BORT_WORKER_WORK_DIR` (default `/var/tmp/bort-tasks`) on `BORT_WORKER_HOST` (default `bort-worker`). Directories share one machine, not isolated sandboxes. Task attention markers and passing follow-ups through the coordinator are not part of this first slice.
+Each task has a directory under `BORT_WORKER_WORK_DIR` (default `/var/tmp/bort-tasks`) on `BORT_WORKER_HOST` (default `bort-worker`). Directories share one machine, not isolated sandboxes. Rex's Activity view can show working, blocked, idle, and error states. Unread-result attention policy and passing follow-ups through the coordinator remain subsequent work.
 
 After updating, rebuild and restart the daemon before using tasks. The worker needs Tailscale SSH with the tailnet rule described in `docs/architecture/0005-tasks.md`. See `0006-task-runtime.md` for technical boundaries and remaining acceptance tests.
+
+See `docs/architecture/0007-rex-task-views.md` for the task/Rex/core seams, saved view bindings, and failure behavior. Titles are supplied by tasks; Rex owns badge and icon presentation. No separate prototype runtime is needed.
 
 ## Development verification
 

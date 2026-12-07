@@ -1,6 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
-import { AgentDoc, defineExtension, hook, ToolTask, type Conversation, type Extension, type Harness, type HarnessOptions, type RegistryReader } from "@earendil-works/pi-durable";
-import type { CommandResult } from "./protocol.js";
+import { AgentDoc, defineExtension, hook, ToolTask, type Conversation, type Extension, type Harness, type HarnessOptions, type RegistryReader, type ConversationView } from "@earendil-works/pi-durable";
+import type { CommandResult, ClientMessage } from "./protocol.js";
+import type { ProgramStatus } from "./ui/program-status.js";
 import type { BortClient } from "./client.js";
 
 export type ConversationCliCommand = {
@@ -18,6 +19,8 @@ export type ExtensionInstallation = {
   extension: Extension;
   environment?: HarnessOptions["env"];
   commands?: Record<string, HostCommand>;
+  status?(view: ConversationView, context: Context): Promise<ProgramStatus | undefined>;
+  input?(conversation: Conversation, input: Extract<ClientMessage, { type: "input" }>, context: Context): Promise<boolean>;
   initialize?(harness: Harness): void;
   close?(): void;
 };
