@@ -963,7 +963,7 @@ export async function runTui(client: BortClient): Promise<void> {
     const failed = failure && !["aborted", "reset"].includes(failure.reason);
     const activity: ProgramStatus = {
       app: "bort", state: busy || compacting ? "working" : failed ? "error" : "idle",
-      message: busy ? "Working" : compacting ? "Compacting" : failed ? failure.detail || failure.reason : "Ready for your next instruction",
+      message: busy ? "Working" : compacting ? "Compacting" : failed ? failure.detail || failure.reason : undefined,
     };
     const signature = JSON.stringify(activity);
     if (signature !== lastActivity) {
