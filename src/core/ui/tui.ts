@@ -34,6 +34,8 @@ import {
   type MarkdownTheme,
   matchesKey,
   ProcessTerminal,
+  type ProgramStatus,
+  replaceControlCharacters,
   ScrollView,
   type SelectItem,
   SelectList,
@@ -804,6 +806,9 @@ export async function runTui(client: BortClient): Promise<void> {
   const loader = new Loader(tui, palette.ember, palette.muted, "Working…");
   loader.stop();
   let loaderActive = false;
+  let lastActivity = "";
+  let wasRunning = false;
+  let restingState: "idle" | "done" = "idle";
 
   const inboxContainer = new Container();
   const editor = new Editor(tui, editorTheme, { paddingX: 1 });
@@ -957,7 +962,33 @@ export async function runTui(client: BortClient): Promise<void> {
     // Animated Loader above editor when working or compacting
     const compacting = Array.isArray(live?.compactions) && live.compactions.length > 0;
     const busy = client.isBusy();
-    if (busy || compacting) {
+    const failure = !busy && live?.runFailure;
+    const failed = failure && !["aborted", "reset"].includes(failure.reason);
+    // Native parks can wait for machines or people. Only explicit tool UI details mean user attention.
+    const attention = [...(live?.tools ?? []), ...(live?.nestedTools ?? [])].flatMap(tool => {
+      if (tool.status !== "sleeping" && tool.status !== "waiting") return [];
+      const hint = (tool.details as { attention?: { kind?: string; message?: string } } | undefined)?.attention;
+      return hint && ["question", "permission", "auth"].includes(hint.kind ?? "") && typeof hint.message === "string"
+        ? [{ kind: hint.kind as NonNullable<ProgramStatus["kind"]>, message: hint.message }] : [];
+    })[0];
+    // Report a newly observed completion, not historical results on attachment. Rex owns seen/attention UI.
+    if (wasRunning && !busy) restingState = failure ? "idle" : "done";
+    wasRunning = busy;
+    const activity: ProgramStatus = attention ? { app: "bort", state: "blocked", ...attention } : {
+      app: "bort", state: busy || compacting ? "working" : failed ? "error" : restingState,
+      message: busy ? "Working" : compacting ? "Compacting" : failed ? failure.detail || failure.reason : undefined,
+    };
+    const signature = JSON.stringify(activity);
+    if (signature !== lastActivity) {
+      terminal.setProgramStatus(activity);
+      lastActivity = signature;
+    }
+    if (attention) {
+      if (loaderActive) loader.stop();
+      loaderActive = false;
+      statusContainer.clear();
+      statusContainer.addChild(new Text(replaceControlCharacters(attention.message), 1, 0));
+    } else if (busy || compacting) {
       loader.setMessage(busy ? "Working…" : "Compacting…");
       if (!loaderActive) {
         statusContainer.clear();
@@ -965,8 +996,8 @@ export async function runTui(client: BortClient): Promise<void> {
         loader.start();
         loaderActive = true;
       }
-    } else if (loaderActive) {
-      loader.stop();
+    } else {
+      if (loaderActive) loader.stop();
       statusContainer.clear();
       loaderActive = false;
     }

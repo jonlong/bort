@@ -22,19 +22,19 @@ const Starts = defineDoc<{ requests: Record<string, { task: TaskInfo; content: s
 });
 
 /** All native ownership and transaction details stay behind this task-facing contract. */
-export function createTaskService(harness: Harness, workerWorkDir: string, delegationTool: ToolRegistration, placeWorkspace: WorkspaceBinding): TaskService {
+export function createTaskService(harness: Harness, workerWorkDir: string, delegationTool: ToolRegistration, placeWorkspace: WorkspaceBinding, onTask?: (task: TaskInfo) => Promise<void>): TaskService {
   return {
     async start(sourceId, request, context) {
       if (!request.content.trim() || !request.requestId) throw new Error("Task content and requestId are required");
       const source = await harness.conversation(conversationId(sourceId), context);
       if (!source) throw new Error(`Unknown source conversation: ${sourceId}`);
-      const task = await source.commit(async tx => {
+      const result = await source.commit(async tx => {
         const starts = await tx.doc(Starts, source.id);
         const key = `request:${request.requestId}`;
         const previous = starts.requests[key];
         if (previous) {
           if (previous.content !== request.content) throw new Error("Task requestId was reused with different content");
-          return { ...previous.task };
+          return { task: { ...previous.task }, created: false };
         }
         const anchor = await tx.createTask(TaskAnchor, { content: request.content }, { ownership: { kind: "conversation" }, background: true });
         const child = await tx.createConversation({ ownership: { kind: "task", taskId: anchor } });
@@ -48,10 +48,11 @@ export function createTaskService(harness: Harness, workerWorkDir: string, deleg
         const task: TaskInfo = { id: String(child.id), title: request.title?.trim() || request.content.slice(0, 80), origin: "user", sourceId };
         (await tx.doc(TaskMetadata, child.id)).task = task;
         starts.requests[key] = { task, content: request.content };
-        return task;
+        return { task, created: true };
       }, context);
       harness.resume();
-      return task;
+      if (result.created) await onTask?.(result.task);
+      return result.task;
     },
     async inspect(id, context) {
       const metadata = await harness.snapshot(TaskMetadata, conversationId(id), context);
