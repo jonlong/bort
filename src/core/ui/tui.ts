@@ -35,6 +35,7 @@ import {
   matchesKey,
   ProcessTerminal,
   type ProgramStatus,
+  replaceControlCharacters,
   ScrollView,
   type SelectItem,
   SelectList,
@@ -806,6 +807,8 @@ export async function runTui(client: BortClient): Promise<void> {
   loader.stop();
   let loaderActive = false;
   let lastActivity = "";
+  let wasRunning = false;
+  let restingState: "idle" | "done" = "idle";
 
   const inboxContainer = new Container();
   const editor = new Editor(tui, editorTheme, { paddingX: 1 });
@@ -961,8 +964,18 @@ export async function runTui(client: BortClient): Promise<void> {
     const busy = client.isBusy();
     const failure = !busy && live?.runFailure;
     const failed = failure && !["aborted", "reset"].includes(failure.reason);
-    const activity: ProgramStatus = {
-      app: "bort", state: busy || compacting ? "working" : failed ? "error" : "idle",
+    // Native parks can wait for machines or people. Only explicit tool UI details mean user attention.
+    const attention = [...(live?.tools ?? []), ...(live?.nestedTools ?? [])].flatMap(tool => {
+      if (tool.status !== "sleeping" && tool.status !== "waiting") return [];
+      const hint = (tool.details as { attention?: { kind?: string; message?: string } } | undefined)?.attention;
+      return hint && ["question", "permission", "auth"].includes(hint.kind ?? "") && typeof hint.message === "string"
+        ? [{ kind: hint.kind as NonNullable<ProgramStatus["kind"]>, message: hint.message }] : [];
+    })[0];
+    // Report a newly observed completion, not historical results on attachment. Rex owns seen/attention UI.
+    if (wasRunning && !busy) restingState = failure ? "idle" : "done";
+    wasRunning = busy;
+    const activity: ProgramStatus = attention ? { app: "bort", state: "blocked", ...attention } : {
+      app: "bort", state: busy || compacting ? "working" : failed ? "error" : restingState,
       message: busy ? "Working" : compacting ? "Compacting" : failed ? failure.detail || failure.reason : undefined,
     };
     const signature = JSON.stringify(activity);
@@ -970,7 +983,12 @@ export async function runTui(client: BortClient): Promise<void> {
       terminal.setProgramStatus(activity);
       lastActivity = signature;
     }
-    if (busy || compacting) {
+    if (attention) {
+      if (loaderActive) loader.stop();
+      loaderActive = false;
+      statusContainer.clear();
+      statusContainer.addChild(new Text(replaceControlCharacters(attention.message), 1, 0));
+    } else if (busy || compacting) {
       loader.setMessage(busy ? "Working…" : "Compacting…");
       if (!loaderActive) {
         statusContainer.clear();
@@ -978,8 +996,8 @@ export async function runTui(client: BortClient): Promise<void> {
         loader.start();
         loaderActive = true;
       }
-    } else if (loaderActive) {
-      loader.stop();
+    } else {
+      if (loaderActive) loader.stop();
       statusContainer.clear();
       loaderActive = false;
     }
