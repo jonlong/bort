@@ -1,56 +1,29 @@
 # 0007: Following Up Through bort
 
-**Status:** Draft. Requirements below come from 0005; the first-slice proposal is not yet decided.
+**Status:** Draft.
 
 ## Context
 
-Tasks already have persistent conversations, worker workspaces, direct input through `bort task <id>`, and Rex views. The missing path is telling the coordinator “also do this in that task” without opening its pane or starting a replacement task.
+“Tell the login task to use the other approach” should continue that task, not start another one. The model can interpret the request; it needs access to tasks and their conversations.
 
-[0005](0005-tasks.md) says follow-ups continue the same task, either from its pane or through bort, and bort asks when it cannot identify the target. [0006](0006-task-runtime.md) supplies the native conversation and capability boundaries.
+Pi Durable already provides conversation lookup, history, input submission, steering, follow-ups, and request-ID deduplication. bort already stores task identities and their source conversations. The missing piece is exposing those operations to the coordinator model: currently its only task tool is `start_task`.
 
-## Already agreed
+## Approach
 
-- Continue the existing task conversation, context, and workspace.
-- The main conversation stays usable while task work continues.
-- A user may identify a task by ID or describe the work. If bort cannot tell which task they mean, it asks rather than silently choosing one or starting another.
-- Direct task-pane input remains available. Going through bort does not create a different kind of task or queue.
-- Run activity, task completion, and open decisions remain distinct.
+Follow Durable's [background-subagent example 22](https://github.com/earendil-works/pi/blob/main/packages/durable/test/examples/22-subagent-background.ts): a small model-facing interface backed by native conversations. Let the model find existing tasks, read their history when needed, and submit a message to an exact task ID. Reuse our task records rather than adding a registry.
 
-## Proposed first slice
+Expose native `steer` and `followUp` modes with clear descriptions. The model chooses from the conversation; we do not need a routing engine or additional reasoning instructions unless actual use demonstrates a need. A steer reaches the next tool boundary, not the middle of a running command. Native submission admits the message without waiting for the task's answer; stable request IDs prevent replay from duplicating it.
 
-Give the coordinator two small task-capability operations: discover its existing tasks and send a message to one explicit task ID. Tool names are still to be chosen.
+Keep this behind the public `tasks/` interface. No follow-up-specific changes should be needed in core, transport, clients, Rex, or worker placement. The existing conversation, context, workspace, and view remain in place. Tool names and whether to use actions or separate tools are implementation choices.
 
-The model resolves conversational references using its context and the returned task identities/titles. The send operation validates the target; it does not perform fuzzy matching itself. An unknown or invalid ID is an error, not permission to create a new task. Initially, discovery and routing cover tasks started from this coordinator conversation, not a system-wide search.
+`/task <work>` still explicitly starts a new task. Follow-ups go through natural conversation with bort or direct input in the task pane; no send/steer slash commands are needed.
 
-For example:
+## Scope
 
-- “Tell the greeting task to support Spanish too.” → identify that existing task and send the request.
-- “Use pnpm instead of npm in task 42.” → send to task 42 with the agreed busy-input behavior.
-- Two greeting tasks with no clear target → ask which one before sending anything.
+Start with tasks belonging to the coordinator conversation. Example 22 also includes automatic answer reporters; those are not necessary just to submit a follow-up. History can use native paged reads, not another history store.
 
-Report what was admitted: “Queued that for the greeting task” or “Sent a steering instruction to task 42.” Do not claim the work has started or finished merely because admission succeeded. Do not wait for the task's answer before returning control to the main conversation.
+Required parked decisions belong to [0008](0008-required-user-decisions.md); action permissions belong to [0009](0009-task-permissions.md). An ordinary follow-up is neither a decision signal nor additional authorization.
 
-## Native machinery and ownership
+## Validation
 
-Pi Durable already supplies conversation submission, the inbox, `whenBusy: "steer" | "followUp"`, and conversation-scoped request-ID deduplication. Reuse those. A steer is delivered after the current tool round; it does not interrupt a running command. A follow-up starts the next run after the current run answers. Either can start work in an idle conversation.
-
-Task lookup and routing belong behind the public `tasks/` interface. Existing creation receipts and task metadata already associate tasks with their source conversation; do not add a competing task registry merely for discovery. Native submission owns delivery and persistence. Use a stable request ID for replay-safe tool calls so retrying a send does not duplicate the message.
-
-The bundle wires registrations. Core, the socket protocol, the client, Rex, and worker placement should not need follow-up-specific behavior. Sending a message should not create or replace a Rex view.
-
-Durable's background-subagent example 22 demonstrates native steering, follow-ups, and result reporting. Its automatic reporter tasks solve a larger problem than this slice: do not adopt them just to send a message.
-
-## Decisions to make
-
-1. **Busy-input default.** Queue after the current run, steer at its next tool boundary, or have bort choose from the user's wording? Both native modes are useful; we need a predictable rule. Proposal: additive work defaults to a follow-up, while an explicit correction uses a steer. Neither means immediate command cancellation.
-2. **Enough information to identify a task.** IDs and titles are the starting point. Do we also need the original request or a recent response when titles are ambiguous? Add only what real routing examples require.
-
-## Separate work
-
-- Answering a required parked decision belongs to [0008](0008-required-user-decisions.md). Accepting a follow-up is not the same as delivering that decision's signal.
-- Permission for pushes, merges, deletion, or deployment belongs to [0009](0009-task-permissions.md). Routing a request is not additional authorization.
-- Automatic results posted into the coordinator, a global task dashboard, schedules, and task retirement are outside this first slice.
-
-## What would establish the slice works?
-
-Route an explicit ID and a clear descriptive reference; ask on ambiguity without sending; reject an invalid target; continue an idle task; exercise both native busy-input modes; retry/reopen without duplicate input; and confirm direct-pane input and coordinator responsiveness still work. No new conversation, workspace, or Rex window should appear merely because a follow-up was sent.
+Try real conversational follow-ups with our models before adding guidance: references to existing work, information found only in task history, corrections, additive requests, and ambiguous targets. Verify native busy-input behavior and retry/reopen without duplicate messages. A follow-up must not create another task or view, and the coordinator must remain usable.
