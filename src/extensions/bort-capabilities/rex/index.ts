@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import { defineDoc, defineTool, type Harness } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { defineDoc, type Harness } from "@earendil-works/pi-durable";
 
 const exec = promisify(execFile);
-type TaskView = { id: string; title: string };
+export type ViewRequest = { key: string; title: string; command: readonly string[]; env: Record<string, string> };
 type Binding = { key: string; window: string | null; block: string | null };
 // Exact owned bindings and creation intents; Rex owns windows, commands, and activity.
 // views is optional so existing group documents need no migration.
@@ -13,15 +13,7 @@ const Group = defineDoc<{ host: string; session: string | null; opening: boolean
   kind: "bort.rex-group", version: 1, scope: "session",
   initial: () => ({ host: "", session: null, opening: false, views: {} }), checkpointWhen: () => true,
 });
-export const rexEnvironmentHelp = "  BORT_REX_TASK_VIEWS  Show new tasks in Rex (default: on; 0 disables)";
-export function loadRexConfig(stateDir: string, env: NodeJS.ProcessEnv = process.env) {
-  return { rexEnabled: env.BORT_REX_TASK_VIEWS !== "0", rexStateDir: stateDir };
-}
-
-export function createRex(options: {
-  enabled: boolean; stateDir: string; entrypoint?: string; label?: string;
-  lookup?(id: string, sourceId: string, context: Context): Promise<TaskView>;
-}) {
+export function createRex(options: { label: string }) {
   let harness: Harness;
   let queue = Promise.resolve();
   const context = BACKGROUND_CONTEXT;
@@ -37,7 +29,7 @@ export function createRex(options: {
     queue = next.then(() => {}, () => {});
     return next;
   };
-  const open = async (task: TaskView) => {
+  const ensureView = async (viewRequest: ViewRequest) => {
     const host = (await call("server.status", {})).host_id;
     if (!host) throw new Error("Rex host identity is missing");
     const sessions = (await call("session.list", {})).sessions ?? [];
@@ -49,7 +41,7 @@ export function createRex(options: {
       if (!state.session && state.opening) throw new Error("Rex group creation outcome is unknown; inspect Rex before retrying");
       return { ...state, views: Object.fromEntries(Object.entries(state.views ?? {}).map(([id, binding]) => [id, { ...binding }])) };
     }, context);
-    const previous = group.views[task.id];
+    const previous = group.views[viewRequest.key];
     if (previous && !previous.window) throw new Error("Rex view creation outcome is unknown; inspect Rex before retrying");
     if (group.session && previous?.window && previous.block) {
       const view = await call("session.view", { session_id: group.session });
@@ -63,24 +55,23 @@ export function createRex(options: {
     await harness.commit(async tx => {
       const state = await tx.doc(Group);
       if (!state.session) state.opening = true;
-      (state.views ??= {})[task.id] = { key, window: null, block: null };
+      (state.views ??= {})[viewRequest.key] = { key, window: null, block: null };
     }, context);
     const window = {
-      window_label: task.title,
+      window_label: viewRequest.title,
       layout: { block: { flavor: "com.superlogical.terminal.shell", options: {
-        shell: "none", command: [process.execPath, options.entrypoint ?? process.argv[1], "task", task.id, "--no-spawn"],
-        env: { BORT_STATE_DIR: options.stateDir },
+        shell: "none", command: viewRequest.command, env: viewRequest.env,
       } } },
     };
     const result = group.session
       ? await call("session.new_window", { session_id: group.session, ...window, focus: false, idempotency_key: key })
-      : await call("session.create", { label: options.label ?? "bort tasks", initial_windows: [window], idempotency_key: key });
+      : await call("session.create", { label: options.label, initial_windows: [window], idempotency_key: key });
     const created = group.session ? result : result.initial_windows?.[0];
     const sessionId = group.session ?? result.session_id;
     if (!sessionId || !created?.window_id || !created.block_ids?.[0]) throw new Error("Rex view receipt is missing");
     await harness.commit(async tx => {
       const state = await tx.doc(Group); state.session = sessionId; state.opening = false;
-      (state.views ??= {})[task.id] = { key, window: created.window_id, block: created.block_ids[0] };
+      (state.views ??= {})[viewRequest.key] = { key, window: created.window_id, block: created.block_ids[0] };
     }, context);
     // Replace an exited owned viewer only after the new one exists; preserve other panes.
     if (group.session && previous?.block) {
@@ -99,21 +90,11 @@ export function createRex(options: {
   };
   return {
     initialize(runtime: Harness) { harness = runtime; },
-    onTask(task: TaskView) {
-      if (!options.enabled) return Promise.resolve();
-      return serialize(() => open(task)).then(() => {}, error => { console.error(`[bort rex task ${task.id}] ${error.message}`); });
+    open(viewRequest: ViewRequest, show = false) {
+      return serialize(async () => {
+        const view = await ensureView(viewRequest);
+        return { ...view, opened: true, ...(show ? await reveal(view) : { shown: false }) };
+      });
     },
-    tools: options.lookup ? [defineTool({
-      name: "open_task_view", description: "Open an existing task conversation in Rex for the user to inspect. Reuse its running viewer or recreate a closed one and show it in the connected Rex app. Does not start a task or send input.",
-      parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false }, replay: "unsafe",
-      async execute(args, api, ctx) {
-        const task = await options.lookup!((args as { id: string }).id, String(api.conversationId), ctx);
-        return serialize(async () => {
-          const view = await open(task);
-          const result = { task, ...view, opened: true, ...await reveal(view) };
-          return { output: [{ type: "text", text: JSON.stringify(result) }] };
-        });
-      },
-    })] : [],
   };
 }

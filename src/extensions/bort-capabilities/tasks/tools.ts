@@ -1,8 +1,8 @@
 import { defineTool, type Cursor } from "@earendil-works/pi-durable";
-import type { TaskService } from "./service.js";
+import type { TaskInfo, TaskService } from "./service.js";
 
 /** Model access to task conversations through the task service. */
-export function createTaskTools(tasks: () => TaskService) {
+export function createTaskTools(tasks: () => TaskService, openView?: (task: TaskInfo) => Promise<{ shown: boolean; reason?: string }>) {
   const output = (value: unknown) => ({ output: [{ type: "text" as const, text: JSON.stringify(value) }] });
   return [
     defineTool({
@@ -16,6 +16,14 @@ export function createTaskTools(tasks: () => TaskService) {
         return { output: [{ type: "text", text: `Started ${task.id}: ${task.title}. Attach with: bort task ${task.id}` }], details: { taskId: task.id } };
       },
     }),
+    ...(openView ? [defineTool({
+      name: "open_task_view", description: "Open an existing task conversation in Rex for the user to inspect. Reuse its running viewer or recreate a closed one and show it in the connected Rex app. Does not start a task or send input.",
+      parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false }, replay: "unsafe",
+      async execute(args, api, context) {
+        const task = await tasks().inspect((args as { id: string }).id, context, String(api.conversationId));
+        return output({ task, opened: true, ...await openView(task) });
+      },
+    })] : []),
     defineTool({
       name: "list_tasks",
       description: "List tasks started from this conversation, with IDs, titles, original requests, and whether a run is active.",
