@@ -22,7 +22,7 @@ Keep this behind the public `tasks/` interface. No follow-up-specific changes sh
 
 Start with tasks belonging to the coordinator conversation. Example 22 also includes automatic answer reporters; those are not necessary just to submit a follow-up. History can use native paged reads, not another history store.
 
-Action permissions belong to [0009](0009-task-permissions.md). An ordinary follow-up is neither an answer to a parked signal nor additional authorization. No separate required-decision feature is planned without a demonstrated need.
+Higher-level ways of working and their authority are explored in [0009](0009-ways-of-working.md). An ordinary follow-up is neither an answer to a parked signal nor additional authorization. No separate required-decision feature is planned without a demonstrated need.
 
 ## Implementation
 

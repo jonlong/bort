@@ -56,7 +56,7 @@ This record captures the behaviour we want from tasks, and the one mechanical de
 
 ## Pinned
 
-- **What a task may do to the outside world.** Resetting the worker does not undo a merge, a push to `main`, or a deleted branch. This needs its own record.
+- **What a task may do to the outside world.** Resetting the worker does not undo a merge, a push to `main`, or a deleted branch. [0009](0009-ways-of-working.md) explores this alongside higher-level ways of doing the work; no permission policy is decided yet.
 
 ## Deferred
 
