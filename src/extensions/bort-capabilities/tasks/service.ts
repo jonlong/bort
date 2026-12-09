@@ -10,7 +10,7 @@ export type TaskInfo = { id: string; title: string; origin: "user"; sourceId: st
 
 export interface TaskService {
   start(sourceId: string, request: { content: string; title?: string; requestId: string }, context: Context): Promise<TaskInfo>;
-  inspect(id: string, context: Context): Promise<TaskInfo>;
+  inspect(id: string, context: Context, sourceId?: string): Promise<TaskInfo>;
   list(sourceId: string, context: Context): Promise<{ task: TaskInfo; request: string; busy: boolean }[]>;
   history(sourceId: string, id: string, limit: number, cursor: Cursor | undefined, context: Context): Promise<Page<EntryRecord, Cursor>>;
   send(sourceId: string, id: string, request: { content: string; whenBusy: "steer" | "followUp"; requestId: string }, context: Context): Promise<{ task: TaskInfo; submissionId: string }>;
@@ -26,14 +26,14 @@ const Starts = defineDoc<{ requests: Record<string, { task: TaskInfo; content: s
 
 /** All native ownership and transaction details stay behind this task-facing contract. */
 export function createTaskService(harness: Harness, workerWorkDir: string, coordinatorTools: readonly ToolRegistration[], placeWorkspace: WorkspaceBinding, onTask?: (task: TaskInfo) => Promise<void>): TaskService {
-  const inspect: TaskService["inspect"] = async (id, context) => {
+  const inspect: TaskService["inspect"] = async (id, context, sourceId) => {
     const task = (await harness.snapshot(TaskMetadata, conversationId(id), context))?.task;
     if (!task) throw new Error(`Unknown task: ${id}`);
+    if (sourceId !== undefined && task.sourceId !== sourceId) throw new Error(`Unknown task for this conversation: ${id}`);
     return task;
   };
   const owned = async (sourceId: string, id: string, context: Context) => {
-    const task = await inspect(id, context);
-    if (task.sourceId !== sourceId) throw new Error(`Unknown task for this conversation: ${id}`);
+    const task = await inspect(id, context, sourceId);
     const conversation = await harness.conversation(conversationId(id), context);
     if (!conversation) throw new Error(`Task conversation is missing: ${id}`);
     return { task, conversation };

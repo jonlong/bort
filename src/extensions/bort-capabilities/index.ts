@@ -12,12 +12,15 @@ export const capabilityCli: Record<string, ConversationCliCommand> = { ...taskCl
 /** One native extension. This is wiring, not a second implementation of task behavior. */
 export function createCapabilities(config: ReturnType<typeof loadCapabilitiesConfig>, localCwd: string): ExtensionInstallation {
   const execution = createExecution({ host: config.workerHost, knownHostsFile: config.knownHostsFile }, localCwd);
-  const rex = createRex({ enabled: config.rexEnabled === true, stateDir: config.rexStateDir });
+  const rex = createRex({ enabled: config.rexEnabled === true, stateDir: config.rexStateDir,
+    lookup: (id, sourceId, context) => tasks.inspect(id, context, sourceId),
+  });
   const tasks = createTasks({ workspaceRoot: config.workerWorkDir, placeWorkspace: execution.placeOnWorker, onTask: rex.onTask });
   return {
     extension: defineExtension({
       name: "bort-capabilities",
       ...tasks.registrations,
+      tools: [...tasks.registrations.tools, ...rex.tools],
       sections: [coordinatorSection, ...tasks.registrations.sections],
     }),
     environment: execution.environment,
