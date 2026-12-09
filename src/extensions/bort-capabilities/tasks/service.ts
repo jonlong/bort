@@ -26,9 +26,14 @@ const Starts = defineDoc<{ requests: Record<string, { task: TaskInfo; content: s
 
 /** All native ownership and transaction details stay behind this task-facing contract. */
 export function createTaskService(harness: Harness, workerWorkDir: string, coordinatorTools: readonly ToolRegistration[], placeWorkspace: WorkspaceBinding, onTask?: (task: TaskInfo) => Promise<void>): TaskService {
-  const owned = async (sourceId: string, id: string, context: Context) => {
+  const inspect: TaskService["inspect"] = async (id, context) => {
     const task = (await harness.snapshot(TaskMetadata, conversationId(id), context))?.task;
-    if (!task || task.sourceId !== sourceId) throw new Error(`Unknown task for this conversation: ${id}`);
+    if (!task) throw new Error(`Unknown task: ${id}`);
+    return task;
+  };
+  const owned = async (sourceId: string, id: string, context: Context) => {
+    const task = await inspect(id, context);
+    if (task.sourceId !== sourceId) throw new Error(`Unknown task for this conversation: ${id}`);
     const conversation = await harness.conversation(conversationId(id), context);
     if (!conversation) throw new Error(`Task conversation is missing: ${id}`);
     return { task, conversation };
@@ -80,10 +85,6 @@ export function createTaskService(harness: Harness, workerWorkDir: string, coord
       if (result.created) await onTask?.(result.task);
       return result.task;
     },
-    async inspect(id, context) {
-      const metadata = await harness.snapshot(TaskMetadata, conversationId(id), context);
-      if (!metadata?.task) throw new Error(`Unknown task: ${id}`);
-      return metadata.task;
-    },
+    inspect,
   };
 }
