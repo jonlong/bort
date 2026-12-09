@@ -18,4 +18,4 @@ Decide what tasks may do on their own and what requires user approval. Use concr
 
 ## Neighbors
 
-[0008](0008-required-user-decisions.md) supplies the interaction when approval is required. [0007](0007-coordinator-followups.md) carries user requests to an existing task. Neither automatically authorizes unrelated actions. No new enforcement system is approved by this stub.
+[0007](0007-coordinator-followups.md) carries user requests to an existing task; this does not automatically authorize unrelated actions. If an action requires approval, how that approval is obtained must be considered with the permission rule, not assumed from a separate decision feature. No new enforcement system is approved by this stub.
