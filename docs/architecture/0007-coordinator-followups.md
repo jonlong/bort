@@ -1,6 +1,6 @@
 # 0007: Following Up Through bort
 
-**Status:** Draft.
+**Status:** Draft; implementation proposed for review.
 
 ## Context
 
@@ -24,6 +24,12 @@ Start with tasks belonging to the coordinator conversation. Example 22 also incl
 
 Required parked decisions belong to [0008](0008-required-user-decisions.md); action permissions belong to [0009](0009-task-permissions.md). An ordinary follow-up is neither a decision signal nor additional authorization.
 
+## Implementation proposed for review
+
+Three tools provide the connection: `list_tasks` returns the coordinator's existing tasks, original requests, and native busy state; `read_task` returns native paged history; `send_task` admits input with an explicit native `whenBusy` mode and a stable tool-call request ID. Lookup and send validate the task's source conversation. New task agents omit these coordinator tools along with `start_task`. There are no new prompt instructions, slash commands, registries, status channels, or reporter tasks.
+
 ## Validation
 
-Try real conversational follow-ups with our models before adding guidance: references to existing work, information found only in task history, corrections, additive requests, and ambiguous targets. Verify native busy-input behavior and retry/reopen without duplicate messages. A follow-up must not create another task or view, and the coordinator must remain usable.
+Worker typecheck/build and 21 local tests passed, including source scoping, history paging, both native busy-input modes, and duplicate submission prevention across reopen. Baseline client/direct-input and ownership tests still pass. Notifications count confirmed that follow-ups did not create another task view. Tests remain uncommitted.
+
+Isolated live checks with real Copilot Sonnet 5.5 and Opus 5.5 both found a task by description, read details available only in its conversation, and submitted a follow-up that caused real worker file write/read. Both asked for clarification between two identically titled report tasks without sending to either. Both chose `steer` for an explicit correction. No additional routing instructions were supplied. Live checks used isolated state and private credential copies, cleaned up afterward; production was not changed.

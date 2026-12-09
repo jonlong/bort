@@ -2,7 +2,7 @@ import type { Harness } from "@earendil-works/pi-durable";
 import type { HostCommand } from "../../../core/extension.js";
 import type { WorkspaceBinding } from "../execution/index.js";
 import { createTaskService, type TaskService, type TaskInfo } from "./service.js";
-import { createTaskTool } from "./tools.js";
+import { createTaskTool, createFollowupTools } from "./tools.js";
 import { delegationSection } from "./instructions.js";
 import { TaskAnchor } from "./ownership.js";
 
@@ -21,7 +21,7 @@ export function createTasks(options: { workspaceRoot: string; placeWorkspace: Wo
     if (!service) throw new Error("Task module is not initialized");
     return service;
   };
-  const startTask = createTaskTool(getService);
+  const tools = [createTaskTool(getService), ...createFollowupTools(getService)];
   const commands: Record<string, HostCommand> = {
     task: {
       description: "Start work on the execution host (/task <work>)",
@@ -40,10 +40,10 @@ export function createTasks(options: { workspaceRoot: string; placeWorkspace: Wo
   const start: TaskService["start"] = (...args) => getService().start(...args);
   const inspect: TaskService["inspect"] = (...args) => getService().inspect(...args);
   return {
-    registrations: { tasks: [TaskAnchor], tools: [startTask], sections: [delegationSection] },
+    registrations: { tasks: [TaskAnchor], tools, sections: [delegationSection] },
     commands,
     initialize(harness: Harness) {
-      service = createTaskService(harness, options.workspaceRoot, startTask, options.placeWorkspace, options.onTask);
+      service = createTaskService(harness, options.workspaceRoot, tools, options.placeWorkspace, options.onTask);
     },
     start,
     inspect,
