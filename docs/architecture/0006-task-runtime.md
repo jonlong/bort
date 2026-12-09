@@ -135,6 +135,10 @@ Protocol version 3 advertises extension commands and conversation selection. New
 
 The first production deployment used merged source commit `8203704` (PR #10). The build was verified on the worker, production state was backed up and integrity-checked, the previous build was retained, and the coordinator was restarted with approval. The production smoke task ran native bash on bort-worker. The main conversation retained all 109 entries and its existing `claude-opus-5.5` / high-thinking choices. Before/after state backups and a deployment receipt were retained privately on the coordinator; no VM reset or hwat change was needed.
 
+The merged Rex/task-follow-up build `33782d6` (PR #14, including PR #12) was deployed on 2026-12-09 with approval. Worker typecheck/build and 24 local tests passed; before/after backups passed SQLite integrity checks. The main conversation retained all 109 entries byte-for-byte and its existing `claude-opus-5.5` / high-thinking configuration. A new production smoke task (280) ran native bash on bort-worker and automatically created its Rex view. Its test view was closed afterward; the durable task remains. Previous dist, state archives, and deployment/cleanup receipts are retained privately at `/var/tmp/bort-deploy-33782d6-wt7bnq/` for rollback.
+
+All isolated review daemons, copied review credentials/state, saved review views, and their exact worker workspaces were cleaned up after the user finished reviewing. Process identity and socket ownership were checked before signaling; reused historical PIDs were not signaled. The user's Pi session was preserved. No worker reset was needed.
+
 ## Change map
 
 A Pi Durable upgrade directs investigation to the core's runtime/view/callback contracts and the capability's native task/tool implementation. Worker replacement directs investigation to capability execution/configuration and hosting/bootstrap on the other side of the machine boundary. Neither change should require teaching generic client renderers about task policy or SSH.

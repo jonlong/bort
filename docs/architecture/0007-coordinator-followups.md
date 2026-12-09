@@ -1,6 +1,6 @@
 # 0007: Following Up Through bort
 
-**Status:** Draft; implementation proposed for review.
+**Status:** Implemented in PR #14; deployed with approval on 2026-12-09.
 
 ## Context
 
@@ -24,7 +24,7 @@ Start with tasks belonging to the coordinator conversation. Example 22 also incl
 
 Required parked decisions belong to [0008](0008-required-user-decisions.md); action permissions belong to [0009](0009-task-permissions.md). An ordinary follow-up is neither a decision signal nor additional authorization.
 
-## Implementation proposed for review
+## Implementation
 
 Three tools provide the connection: `list_tasks` returns the coordinator's existing tasks, original requests, and native busy state; `read_task` returns native paged history; `send_task` admits input with an explicit native `whenBusy` mode and a stable tool-call request ID. Lookup and send validate the task's source conversation. New task agents omit these coordinator tools along with `start_task`. There are no new prompt instructions, slash commands, registries, status channels, or reporter tasks.
 
