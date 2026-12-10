@@ -1,0 +1,31 @@
+# Host supplies TS_AUTHKEY, GH_TOKEN and GITHUB_BASIC_AUTH with --secret-file.
+image = "debian:stable-slim"
+net = true
+cpus = 4
+memory = 4096
+init = [
+  "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git gh",
+  "curl -fsSL https://tailscale.com/install.sh | sh",
+  "curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball",
+  "git clone --depth 1 https://github.com/jonlong/bort.git /root/bort",
+  "[ ! -x /root/bort/setup.sh ] || /root/bort/setup.sh --worker",
+]
+entrypoint = ["/bin/sh"]
+cmd = ["/root/bort/machines/boot.sh", "worker"]
+
+[network]
+block_private = true
+
+[[network.credentials]]
+name = "github-api"
+environment_variable = "GH_TOKEN"
+allowed_hosts = ["api.github.com"]
+
+[[network.credentials]]
+name = "github-git"
+environment_variable = "GITHUB_BASIC_AUTH"
+allowed_hosts = ["github.com"]
+set_header = "authorization"
+
+[restart]
+policy = "always"

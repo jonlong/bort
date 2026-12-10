@@ -1,0 +1,25 @@
+# Persistent development/deployment client, not a local hwat replica.
+# No host mounts, forwarded SSH agent, or secrets.
+image = "debian:stable-slim"
+net = true
+cpus = 4
+memory = 4096
+storage = 40
+overlay = 20
+workdir = "/root"
+
+# Native smolvm provisioning runs once on the first start.
+init = [
+  "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git gh openssh-client jq ripgrep xz-utils python3 just nix-bin",
+  "curl -fsSL https://tailscale.com/install.sh | sh",
+  "git clone --depth 1 https://github.com/jonlong/bort.git /root/bort && /root/bort/setup.sh --worker",
+  "mkdir -p /etc/nix && printf '\\nexperimental-features = nix-command flakes\\n' >> /etc/nix/nix.conf",
+]
+
+# These services run on every boot; neither needs systemd inside the VM.
+# Enrollment is a separate, explicit action. Tailscale state persists on disk.
+entrypoint = ["/bin/sh", "-c"]
+cmd = ["set -e; mkdir -p /var/lib/tailscale /run/tailscale; nix-daemon & exec tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock"]
+
+[network]
+block_private = true
