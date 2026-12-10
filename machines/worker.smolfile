@@ -1,14 +1,13 @@
-# Host supplies the pinned BORT_SOURCE_REV with --env and credentials with --secret-file.
+# Host supplies credentials with --secret-file. First provisioning installs current bort main.
 image = "debian:stable-slim"
 net = true
 cpus = 4
 memory = 4096
 init = [
-  "test -n \"${BORT_SOURCE_REV:-}\" || { echo 'BORT_SOURCE_REV is required' >&2; exit 1; }",
   "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git gh",
   "curl -fsSL https://tailscale.com/install.sh | sh",
   "curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball",
-  "git init -q /root/bort && (git -C /root/bort remote get-url origin >/dev/null 2>&1 || git -C /root/bort remote add origin https://github.com/jonlong/bort.git) && git -C /root/bort fetch --depth 1 origin \"$BORT_SOURCE_REV\" && git -C /root/bort checkout --detach FETCH_HEAD && test \"$(git -C /root/bort rev-parse HEAD)\" = \"$BORT_SOURCE_REV\"",
+  "git clone --depth 1 --branch main https://github.com/jonlong/bort.git /root/bort",
   "[ ! -x /root/bort/setup.sh ] || /root/bort/setup.sh --worker",
 ]
 entrypoint = ["/bin/sh"]

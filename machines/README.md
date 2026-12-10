@@ -14,7 +14,7 @@ bort owns these VM definitions and guest boot behavior. Hosting, system services
 
 The coordinator and worker definitions are extracted from hwat's existing `agent.nix`, preserving resources, provisioning, network credential substitution, and guest startup. Their host supplies `TS_AUTHKEY`, `GH_TOKEN`, and `GITHUB_BASIC_AUTH` through native `machine create --secret-file NAME=/absolute/path` references, rather than embedding hwat's secret paths in these files. GitHub credential substitution and refresh remain host-owned; the GitHub App private key does not enter a guest.
 
-hwat consumes a pinned bort source and passes that same Git commit to `machine create --env BORT_SOURCE_REV=<commit>`. Every definition requires this value, fetches that exact commit, and verifies the guest checkout before invoking its `setup.sh` or `boot.sh`. Nothing follows moving main at boot. hwat owns its existing systemd units and reset/backup procedures; applying changed create-time definitions still requires explicit recreation. Updating the source pin changes definitions and bootstrap together.
+hwat consumes a pinned bort source for its machine definitions, as part of its normal Nix configuration. First provisioning intentionally clones current bort main and installs it; the application is not tied to the definition's revision. Restarting an existing machine does not fetch or upgrade bort because native init runs once. hwat owns its existing systemd units and reset/backup procedures; applying changed create-time definitions still requires explicit recreation. Merge the new machine files into bort main before first using these definitions, so the shared guest boot script is available.
 
 ## Mac-hosted worker
 
@@ -30,7 +30,7 @@ brew install smol-machines/tap/smolvm jq
 smolvm machine shell --name bort-worker-mac
 ```
 
-An optional first argument chooses another machine name. Run from a committed, pushed bort revision: the script refuses dirty tracked files under `machines/`, passes checkout HEAD as `BORT_SOURCE_REV`, and verifies that revision in the guest readiness probe. Unpushed commits cannot be fetched by the guest. The script refuses existing names rather than deleting, reconfiguring, or blindly retrying creation. After an interrupted first setup, inspect `smolvm machine logs --name bort-worker-mac` before deciding what to do.
+An optional first argument chooses another machine name. The script uses the local Smolfile as-is; there is no commit/push requirement or application revision parameter. First provisioning installs current bort main. The script refuses existing names rather than deleting, reconfiguring, or blindly retrying creation. After an interrupted first setup, inspect `smolvm machine logs --name bort-worker-mac` before deciding what to do.
 
 `machines/mac-worker.smolfile` sets 4 CPUs, 4 GiB RAM, and persistent disk storage. Its native `init` installs development tools and bort's existing `setup.sh --worker` once. Nix and Tailscale daemons run on every boot. No nested virtualization, Docker daemon, Mac folder mounts, SSH-agent forwarding, or credentials are supplied. Direct private-network egress is blocked, as on the existing worker; tailnet access is through Tailscale in the guest.
 

@@ -10,10 +10,9 @@ workdir = "/root"
 
 # Native smolvm provisioning runs once on the first start.
 init = [
-  "test -n \"${BORT_SOURCE_REV:-}\" || { echo 'BORT_SOURCE_REV is required' >&2; exit 1; }",
   "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git gh openssh-client jq ripgrep xz-utils python3 just nix-bin",
   "curl -fsSL https://tailscale.com/install.sh | sh",
-  "git init -q /root/bort && (git -C /root/bort remote get-url origin >/dev/null 2>&1 || git -C /root/bort remote add origin https://github.com/jonlong/bort.git) && git -C /root/bort fetch --depth 1 origin \"$BORT_SOURCE_REV\" && git -C /root/bort checkout --detach FETCH_HEAD && test \"$(git -C /root/bort rev-parse HEAD)\" = \"$BORT_SOURCE_REV\"",
+  "git clone --depth 1 --branch main https://github.com/jonlong/bort.git /root/bort",
   "/root/bort/setup.sh --worker",
   "mkdir -p /etc/nix && printf '\\nexperimental-features = nix-command flakes\\n' >> /etc/nix/nix.conf",
 ]
