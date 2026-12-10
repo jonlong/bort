@@ -12,9 +12,9 @@ if [[ $(uname -s) != Darwin || $(uname -m) != arm64 ]]; then
   echo "Run this in a native arm64 shell on an Apple Silicon Mac." >&2
   exit 1
 fi
-for tool in smolvm jq; do
+for tool in smolvm jq git; do
   if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "Missing $tool. Install with: brew install smol-machines/tap/smolvm jq" >&2
+    echo "Missing $tool. smolvm/jq: brew install smol-machines/tap/smolvm jq; Git: install Apple's command line tools." >&2
     exit 1
   fi
 done
@@ -26,6 +26,12 @@ if [[ ! $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
 fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 smolfile="$here/mac-worker.smolfile"
+repo=$(git -C "$here" rev-parse --show-toplevel)
+revision=$(git -C "$repo" rev-parse HEAD)
+if [[ ! $revision =~ ^[0-9a-f]{40}$ ]] || ! git -C "$repo" diff --quiet HEAD -- machines; then
+  echo "Use committed machine definitions; commit and push machines/ changes before creating a VM." >&2
+  exit 1
+fi
 
 # A failed listing is not evidence that a name is free.
 machines=$(smolvm machine ls --json)
@@ -41,12 +47,12 @@ if printf '%s\n' "$machines" | jq -e --arg name "$name" 'any(.[]; .name == $name
 fi
 
 # Tailscale uses CGNAT addresses; avoid smolvm's default guest-subnet overlap.
-smolvm machine create --name "$name" --guest-subnet 10.201.0.0/30 --smolfile "$smolfile"
+smolvm machine create --name "$name" --guest-subnet 10.201.0.0/30 --smolfile "$smolfile" --env "BORT_SOURCE_REV=$revision"
 smolvm machine start --name "$name"
 
 # start can return before the workload is ready. Require a value from the guest.
 ready=false
-probe='test -S /run/tailscale/tailscaled.sock && command -v node >/dev/null && command -v nix >/dev/null && command -v just >/dev/null && command -v git >/dev/null && printf BORT_MAC_WORKER_READY'
+probe="test -S /run/tailscale/tailscaled.sock && command -v node >/dev/null && command -v nix >/dev/null && command -v just >/dev/null && test \"\$(git -C /root/bort rev-parse HEAD)\" = '$revision' && printf BORT_MAC_WORKER_READY"
 for ((attempt = 0; attempt < 120; attempt++)); do
   if result=$(smolvm machine exec --name "$name" -- sh -c "$probe" 2>&1) && [[ ${result//$'\r'/} == BORT_MAC_WORKER_READY ]]; then
     ready=true
@@ -59,7 +65,7 @@ if [[ $ready != true ]]; then
   exit 1
 fi
 
-printf '\nWorker %s is ready. No credentials or host folders were imported.\n' "$name"
+printf '\nWorker %s is ready at bort revision %s. No credentials or host folders were imported.\n' "$name" "$revision"
 printf 'Open a shell: smolvm machine shell --name %s\n' "$name"
 printf 'Enroll explicitly: smolvm machine exec --name %s -- tailscale up --ssh --hostname=%s --advertise-tags=tag:bort-worker\n' "$name" "$name"
 printf 'See machines/README.md for the remaining setup and deployment limitations.\n'
