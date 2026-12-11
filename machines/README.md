@@ -6,9 +6,9 @@ bort owns these VM definitions and guest boot behavior. Hosting, system services
 | --- | --- |
 | `coordinator.smolfile` | Existing coordinator VM on hwat |
 | `worker.smolfile` | Existing disposable execution worker on hwat |
-| `mac-worker.smolfile` | Persistent development/deployment worker on a Mac |
+| `laptop.smolfile` | Persistent development/deployment worker on a laptop |
 | `boot.sh` | Coordinator/worker guest Tailscale and Rex startup |
-| `create-mac-worker.sh` | Native local Mac create/start/readiness procedure |
+| `create-laptop.sh` | Native local laptop create/start/readiness procedure |
 
 ## hwat-hosted machines
 
@@ -16,7 +16,7 @@ The coordinator and worker definitions are extracted from hwat's existing `agent
 
 hwat uses the normal `github:jonlong/bort` Nix input for its machine definitions, with no revision in the URL. Nix records the resolved source in `flake.lock`, like the other inputs; refresh that entry after machine definitions change. First provisioning intentionally clones current bort main and installs it; the application is not tied to the definition's revision. Restarting an existing machine does not fetch or upgrade bort because native init runs once. hwat owns its existing systemd units and reset/backup procedures; applying changed create-time definitions still requires explicit recreation. Merge the new machine files into bort main before first using these definitions, so the shared guest boot script is available.
 
-## Mac-hosted worker
+## Laptop worker
 
 This is a persistent Linux development/deployment client hosted by your Mac, not a local copy of hwat. The Mac runs smolvm; project tools and files live inside the guest. hwat still builds and activates its own NixOS configuration remotely.
 
@@ -26,19 +26,19 @@ On an Apple Silicon Mac, from the bort checkout:
 
 ```sh
 brew install smol-machines/tap/smolvm jq
-./machines/create-mac-worker.sh
-smolvm machine shell --name bort-worker-mac
+./machines/create-laptop.sh
+smolvm machine shell --name laptop
 ```
 
-An optional first argument chooses another machine name. The script uses the local Smolfile as-is; there is no commit/push requirement or application revision parameter. First provisioning installs current bort main. The script refuses existing names rather than deleting, reconfiguring, or blindly retrying creation. After an interrupted first setup, inspect `smolvm machine logs --name bort-worker-mac` before deciding what to do.
+An optional first argument chooses another machine name. The script uses the local Smolfile as-is; there is no commit/push requirement or application revision parameter. First provisioning installs current bort main. The script refuses existing names rather than deleting, reconfiguring, or blindly retrying creation. After an interrupted first setup, inspect `smolvm machine logs --name laptop` before deciding what to do.
 
-`machines/mac-worker.smolfile` sets 4 CPUs, 4 GiB RAM, and persistent disk storage. Its native `init` installs development tools and bort's existing `setup.sh --worker` once. Nix and Tailscale daemons run on every boot. No nested virtualization, Docker daemon, Mac folder mounts, SSH-agent forwarding, or credentials are supplied. Direct private-network egress is blocked, as on the existing worker; tailnet access is through Tailscale in the guest.
+`machines/laptop.smolfile` sets 4 CPUs, 4 GiB RAM, and persistent disk storage. Its native `init` installs development tools and bort's existing `setup.sh --worker` once. Nix and Tailscale daemons run on every boot. No nested virtualization, Docker daemon, Mac folder mounts, SSH-agent forwarding, or credentials are supplied. Direct private-network egress is blocked, as on the existing worker; tailnet access is through Tailscale in the guest.
 
 ## Enroll and authorize separately
 
 ```sh
-smolvm machine exec --name bort-worker-mac -- \
-  tailscale up --ssh --hostname=bort-worker-mac --advertise-tags=tag:bort-worker
+smolvm machine exec --name laptop -- \
+  tailscale up --ssh --hostname=laptop --advertise-tags=tag:bort-worker
 ```
 
 Complete the interactive login and approve the tag/access in your tailnet. It must allow bort to SSH to this distinct worker and allow the development client to reach hwat as intended. This script does not mint auth keys, change tailnet rules, or replace the existing bort-worker identity.
@@ -52,9 +52,9 @@ hwat's current `justfile` runs Nix through Docker with amd64 images and mounts S
 ## Return later
 
 ```sh
-smolvm machine stop --name bort-worker-mac
-smolvm machine start --name bort-worker-mac
-smolvm machine shell --name bort-worker-mac
+smolvm machine stop --name laptop
+smolvm machine start --name laptop
+smolvm machine shell --name laptop
 ```
 
 The guest disk, packages, and Tailscale identity persist. Keep durable checkouts and credentials under `/root` or `/workspace`, not `/run` or `/tmp`. Never use `machine delete` unless you intend to discard the guest's work and identity.

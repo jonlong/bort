@@ -4,7 +4,7 @@ set -euo pipefail
 
 if [[ $# -gt 1 || ${1:-} == --help || ${1:-} == -h ]]; then
   echo "Usage: $0 [name]"
-  echo "Default: bort-worker-mac. Requires native Apple Silicon macOS, smolvm, and jq."
+  echo "Default: laptop. Requires native Apple Silicon macOS, smolvm, and jq."
   [[ $# -le 1 ]] && exit 0 || exit 2
 fi
 
@@ -19,13 +19,13 @@ for tool in smolvm jq; do
   fi
 done
 
-name=${1:-bort-worker-mac}
+name=${1:-laptop}
 if [[ ! $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
   echo "Use a machine name containing only letters, digits, underscores, or hyphens." >&2
   exit 2
 fi
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-smolfile="$here/mac-worker.smolfile"
+smolfile="$here/laptop.smolfile"
 
 # A failed listing is not evidence that a name is free.
 machines=$(smolvm machine ls --json)
@@ -46,9 +46,9 @@ smolvm machine start --name "$name"
 
 # start can return before the workload is ready. Require a value from the guest.
 ready=false
-probe='test -S /run/tailscale/tailscaled.sock && command -v node >/dev/null && command -v nix >/dev/null && command -v just >/dev/null && command -v git >/dev/null && printf BORT_MAC_WORKER_READY'
+probe='test -S /run/tailscale/tailscaled.sock && command -v node >/dev/null && command -v nix >/dev/null && command -v just >/dev/null && command -v git >/dev/null && printf BORT_LAPTOP_READY'
 for ((attempt = 0; attempt < 120; attempt++)); do
-  if result=$(smolvm machine exec --name "$name" -- sh -c "$probe" 2>&1) && [[ ${result//$'\r'/} == BORT_MAC_WORKER_READY ]]; then
+  if result=$(smolvm machine exec --name "$name" -- sh -c "$probe" 2>&1) && [[ ${result//$'\r'/} == BORT_LAPTOP_READY ]]; then
     ready=true
     break
   fi
