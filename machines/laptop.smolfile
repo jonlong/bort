@@ -1,4 +1,4 @@
-# Persistent development/deployment client, not a local hwat replica.
+# Persistent Linux development worker hosted on a laptop.
 # No host mounts, forwarded SSH agent, or secrets.
 image = "debian:stable-slim"
 net = true

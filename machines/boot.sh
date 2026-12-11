@@ -1,5 +1,5 @@
 #!/bin/sh
-# Guest boot behavior shared by the coordinator and hwat-hosted worker.
+# Guest boot behavior shared by the coordinator and execution worker.
 set -e
 case "${1:-}" in
   coordinator) hostname=bort; tag=tag:bort; serve=true ;;

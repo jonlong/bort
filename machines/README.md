@@ -1,28 +1,28 @@
 # bort machines
 
-bort owns these VM definitions and guest boot behavior. Hosting, system services, secret storage/token refresh, and tailnet authorization belong to the host that runs them. They are not responsibilities of bort's conversation runtime.
+bort owns these VM definitions and guest boot behavior. Hosts own service management, secret storage/token refresh, tailnet authorization, and machine recreation. None of that is part of bort's conversation runtime.
 
 | Definition | Purpose |
 | --- | --- |
-| `coordinator.smolfile` | Existing coordinator VM on hwat |
-| `worker.smolfile` | Existing disposable execution worker on hwat |
-| `laptop.smolfile` | Persistent development/deployment worker on a laptop |
-| `boot.sh` | Coordinator/worker guest Tailscale and Rex startup |
-| `create-laptop.sh` | Native local laptop create/start/readiness procedure |
+| `coordinator.smolfile` | Coordinator with Tailscale and Rex |
+| `worker.smolfile` | Disposable execution worker with Tailscale and Rex |
+| `laptop.smolfile` | Persistent development worker hosted on a laptop |
+| `boot.sh` | Coordinator/worker guest startup |
+| `create-laptop.sh` | Local laptop creation and readiness checks |
 
-## hwat-hosted machines
+## Coordinator and worker
 
-The coordinator and worker definitions are extracted from hwat's existing `agent.nix`, preserving resources, provisioning, network credential substitution, and guest startup. Their host supplies `TS_AUTHKEY`, `GH_TOKEN`, and `GITHUB_BASIC_AUTH` through native `machine create --secret-file NAME=/absolute/path` references, rather than embedding hwat's secret paths in these files. GitHub credential substitution and refresh remain host-owned; the GitHub App private key does not enter a guest.
+The host supplies `TS_AUTHKEY`, `GH_TOKEN`, and `GITHUB_BASIC_AUTH` through native `machine create --secret-file NAME=/absolute/path` references. Secret paths and token refresh stay host-owned. GitHub credentials use smolvm's network substitution; the GitHub App private key does not enter the guest.
 
-hwat uses the normal `github:jonlong/bort` Nix input for its machine definitions, with no revision in the URL. Nix records the resolved source in `flake.lock`, like the other inputs; refresh that entry after machine definitions change. First provisioning intentionally clones current bort main and installs it; the application is not tied to the definition's revision. Restarting an existing machine does not fetch or upgrade bort because native init runs once. hwat owns its existing systemd units and reset/backup procedures; applying changed create-time definitions still requires explicit recreation. Merge the new machine files into bort main before first using these definitions, so the shared guest boot script is available.
+First provisioning installs current bort main. Restarting an existing machine does not fetch or upgrade bort because native `init` runs once. Changed create-time definitions require explicit recreation; protect coordinator state before replacing its VM.
 
-## Laptop worker
+The definitions invoke `machines/boot.sh` from the guest checkout, so that file must be available on bort main before first provisioning. Choose a guest subnet that does not overlap Tailscale's CGNAT address space.
 
-This is a persistent Linux development/deployment client hosted by your Mac, not a local copy of hwat. The Mac runs smolvm; project tools and files live inside the guest. hwat still builds and activates its own NixOS configuration remotely.
+## Laptop
 
-## Create it
+The Mac hosts a persistent Linux worker. Project files and tools live inside the guest, not in mounted Mac folders.
 
-On an Apple Silicon Mac, from the bort checkout:
+On an Apple Silicon Mac:
 
 ```sh
 brew install smol-machines/tap/smolvm jq
@@ -30,26 +30,22 @@ brew install smol-machines/tap/smolvm jq
 smolvm machine shell --name laptop
 ```
 
-An optional first argument chooses another machine name. The script uses the local Smolfile as-is; there is no commit/push requirement or application revision parameter. First provisioning installs current bort main. The script refuses existing names rather than deleting, reconfiguring, or blindly retrying creation. After an interrupted first setup, inspect `smolvm machine logs --name laptop` before deciding what to do.
+An optional first argument chooses another machine name. The script uses the local Smolfile as-is, with no commit/push requirement or application revision parameter. It refuses existing names rather than deleting or reconfiguring them. After interrupted setup, inspect `smolvm machine logs --name laptop` before deciding what to do.
 
-`machines/laptop.smolfile` sets 4 CPUs, 4 GiB RAM, and persistent disk storage. Its native `init` installs development tools and bort's existing `setup.sh --worker` once. Nix and Tailscale daemons run on every boot. No nested virtualization, Docker daemon, Mac folder mounts, SSH-agent forwarding, or credentials are supplied. Direct private-network egress is blocked, as on the existing worker; tailnet access is through Tailscale in the guest.
+The laptop definition sets 4 CPUs, 4 GiB RAM, and persistent disk storage. First-start provisioning installs development tools and runs `setup.sh --worker`. Nix and Tailscale daemons run on every boot. No nested virtualization, Docker daemon, Mac mounts, forwarded SSH agent, or credentials are supplied. Direct private-network egress is blocked; tailnet access uses Tailscale inside the guest.
 
-## Enroll and authorize separately
+### Authorize separately
 
 ```sh
 smolvm machine exec --name laptop -- \
   tailscale up --ssh --hostname=laptop --advertise-tags=tag:bort-worker
 ```
 
-Complete the interactive login and approve the tag/access in your tailnet. It must allow bort to SSH to this distinct worker and allow the development client to reach hwat as intended. This script does not mint auth keys, change tailnet rules, or replace the existing bort-worker identity.
+Complete login and authorize the required tag and SSH access in your tailnet. The script does not mint auth keys, modify tailnet rules, replace another worker's identity, or change bort's worker selection.
 
-Before using hwat's deployment commands, explicitly configure the needed GitHub, hwat SSH, and 1Password access **inside the VM** and clone the hwat repo there. No Mac credentials are copied automatically. The creation script does not change bort's production worker selection.
+Configure project access and any required credentials explicitly inside the guest. No Mac credentials are copied automatically. Project-specific deployment commands may need adaptation to the guest's native Linux tools; provisioning this worker does not configure those workflows.
 
-## Deployment commands are not ready yet
-
-hwat's current `justfile` runs Nix through Docker with amd64 images and mounts SSH/1Password-derived material from the invoking machine. This guest has native Nix instead of Docker. Adapting those recipes to run inside this worker is separate work; creation alone does **not** make `just deploy` work here. The recipe names and remote `--build-host hwat` approach can remain, without booting hwat locally.
-
-## Return later
+### Return later
 
 ```sh
 smolvm machine stop --name laptop
@@ -57,10 +53,10 @@ smolvm machine start --name laptop
 smolvm machine shell --name laptop
 ```
 
-The guest disk, packages, and Tailscale identity persist. Keep durable checkouts and credentials under `/root` or `/workspace`, not `/run` or `/tmp`. Never use `machine delete` unless you intend to discard the guest's work and identity.
+Disk contents and Tailscale identity persist. Keep durable files under `/root` or `/workspace`, not `/run` or `/tmp`. `machine delete` discards the guest's work and identity.
 
-## Basis and validation
+## Validation
 
-Uses smolvm's native [persistent development machine pattern](https://github.com/smol-machines/smolvm/tree/main/docs/dev-env) and [Smolfile](https://github.com/smol-machines/smolvm/blob/main/docs/smolfile.md), and the existing hwat worker bootstrap in `configuration/modules/agent.nix` / bort's `setup.sh --worker`.
+Uses smolvm's native [persistent development machine pattern](https://github.com/smol-machines/smolvm/tree/main/docs/dev-env) and [Smolfile](https://github.com/smol-machines/smolvm/blob/main/docs/smolfile.md).
 
-Worker-side checks passed for shell syntax, TOML parsing, fresh creation, existing-name refusal, failed/malformed machine listings, startup failure, unsupported host, and readiness timeout. These use a substitute smolvm CLI and do not boot a VM. Actual arm64 boot, first-start provisioning, and stop/start persistence still need verification on your Mac; a passing shell check is not VM acceptance.
+Shell syntax, TOML parsing, and simulated creation/failure checks passed away from the Mac. Those checks do not boot a VM. Actual arm64 first-start provisioning and stop/start persistence still need verification on a Mac.
