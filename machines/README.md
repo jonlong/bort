@@ -7,7 +7,6 @@ bort owns these VM definitions and guest boot behavior. Hosts own service manage
 | `coordinator.smolfile` | Coordinator with Tailscale and Rex |
 | `worker.smolfile` | Disposable execution worker with Tailscale and Rex |
 | `laptop.smolfile` | Persistent development worker hosted on a laptop |
-| `boot.sh` | Coordinator/worker guest startup |
 | `create-laptop.sh` | Local laptop creation and readiness checks |
 
 ## Coordinator and worker
@@ -16,7 +15,7 @@ The host supplies `TS_AUTHKEY`, `GH_TOKEN`, and `GITHUB_BASIC_AUTH` through nati
 
 First provisioning installs current bort main. Restarting an existing machine does not fetch or upgrade bort because native `init` runs once. Changed create-time definitions require explicit recreation; protect coordinator state before replacing its VM.
 
-The definitions invoke `machines/boot.sh` from the guest checkout, so that file must be available on bort main before first provisioning. Choose a guest subnet that does not overlap Tailscale's CGNAT address space.
+Each Smolfile contains its own every-boot startup command; there is no shared role script. Choose a guest subnet that does not overlap Tailscale's CGNAT address space.
 
 ## Laptop
 
