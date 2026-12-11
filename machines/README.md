@@ -13,6 +13,10 @@ bort owns these VM definitions and guest boot behavior. Hosts own service manage
 
 The host supplies `TS_AUTHKEY`, `GH_TOKEN`, and `GITHUB_BASIC_AUTH` through native `machine create --secret-file NAME=/absolute/path` references. Secret paths and token refresh stay host-owned. GitHub credentials use smolvm's network substitution; the GitHub App private key does not enter the guest.
 
+Enable **Device approval** in the Tailscale admin console and supply enrollment keys **without preapproval**. Verify and approve each newly created device there before it can exchange tailnet traffic. A matching hostname/tag alone is not proof of identity. Existing approved devices remain approved; this is an enrollment gate, not a restriction on traffic after approval.
+
+`TS_AUTHKEY` is an explicit exception to credential substitution: Tailscale requires the enrollment key in the guest. Use single-use, short-lived, narrowly tagged keys. Startup keeps the temporary key file owner-only, cleans it on enrollment failure, and prevents `tailscaled` from inheriting the key variable. Guest root can still read it during enrollment. GitHub credentials use the host proxy instead.
+
 First provisioning installs current bort main. Restarting an existing machine does not fetch or upgrade bort because native `init` runs once. Changed create-time definitions require explicit recreation; protect coordinator state before replacing its VM.
 
 Each Smolfile contains its own every-boot startup command; there is no shared role script. Choose a guest subnet that does not overlap Tailscale's CGNAT address space.
@@ -40,7 +44,7 @@ smolvm machine exec --name laptop -- \
   tailscale up --ssh --hostname=laptop --advertise-tags=tag:bort-worker
 ```
 
-Complete login and authorize the required tag and SSH access in your tailnet. The script does not mint auth keys, modify tailnet rules, replace another worker's identity, or change bort's worker selection.
+Complete login, verify and approve the device in the admin console, and authorize the required tag and SSH access in your tailnet. The script does not mint auth keys, modify tailnet rules, replace another worker's identity, or change bort's worker selection.
 
 Configure project access and any required credentials explicitly inside the guest. No Mac credentials are copied automatically. Project-specific deployment commands may need adaptation to the guest's native Linux tools; provisioning this worker does not configure those workflows.
 

@@ -15,7 +15,9 @@ entrypoint = ["/bin/sh", "-c"]
 cmd = ['''
 set -e
 mkdir -p /var/lib/tailscale /run/tailscale /run/rex
-tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock &
+trap 'rm -f /run/ts-authkey' EXIT
+trap 'exit 1' HUP INT TERM
+(unset TS_AUTHKEY; exec tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock) &
 until [ -S /run/tailscale/tailscaled.sock ]; do sleep 0.2; done
 if ! tailscale status >/dev/null 2>&1; then
   (umask 077 && printf '%s' "$TS_AUTHKEY" > /run/ts-authkey)
@@ -23,6 +25,8 @@ if ! tailscale status >/dev/null 2>&1; then
   rm -f /run/ts-authkey
 fi
 unset TS_AUTHKEY
+rm -f /run/ts-authkey
+trap - EXIT HUP INT TERM
 exec /usr/local/bin/rex server run --state-dir /var/lib/rex --tailscaled-socket /run/tailscale/tailscaled.sock --tailnet-allow-identified --extra-listen tailnet://:7297
 ''']
 
