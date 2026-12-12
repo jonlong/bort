@@ -15,7 +15,7 @@ The host supplies `TS_AUTHKEY`, `GH_TOKEN`, and `GITHUB_BASIC_AUTH` through nati
 
 `TS_AUTHKEY` is an explicit exception to credential substitution: Tailscale requires the enrollment key in the guest. Use single-use, short-lived, narrowly tagged keys (bounded by restrictive tailnet grants). Startup keeps the temporary key file owner-only, cleans it on enrollment failure, and prevents `tailscaled` from inheriting the key variable. Guest root can still read it during enrollment. GitHub credentials use the host proxy instead.
 
-First provisioning installs current bort main. Restarting an existing machine does not fetch or upgrade bort because native `init` runs once. Changed create-time definitions require explicit recreation; protect coordinator state before replacing its VM.
+First provisioning clones and builds current bort main inside the VM (so npm dependencies only run in the sandbox). Restarting an existing machine does not fetch or upgrade bort because native `init` runs once; `tailscaled` reuses `/var/lib/tailscale/tailscaled.state` and skips `tailscale up` so a consumed single-use auth key is never reused. `block_private = true` keeps both guests off the host's LAN and private addresses. Changed create-time definitions require explicit recreation; protect coordinator state before replacing its VM.
 
 Each Smolfile contains its own every-boot startup command; there is no shared role script. Choose a guest subnet that does not overlap Tailscale's CGNAT address space.
 
