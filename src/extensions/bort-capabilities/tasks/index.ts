@@ -11,7 +11,7 @@ export type { TaskInfo, TaskService } from "./service.js";
 
 export const taskEnvironmentHelp = "  BORT_WORKER_WORK_DIR  Remote task directories (default: /var/tmp/bort-tasks)\n  BORT_REX_TASK_VIEWS  Show new tasks in Rex (default: on; 0 disables)";
 export function loadTaskConfig(env: NodeJS.ProcessEnv = process.env) {
-  return { workerWorkDir: env.BORT_WORKER_WORK_DIR || "/var/tmp/bort-tasks", taskViewsEnabled: env.BORT_REX_TASK_VIEWS !== "0", taskViewLabel: "bort tasks" };
+  return { workerWorkDir: env.BORT_WORKER_WORK_DIR || "/var/tmp/bort-tasks", taskViewsEnabled: env.BORT_REX_TASK_VIEWS !== "0", taskViewLabel: "tasks" };
 }
 export type TaskViewOpener = (view: { key: string; title: string; command: readonly string[]; env: Record<string, string> }, show: boolean) => Promise<{ shown: boolean; reason?: string }>;
 
