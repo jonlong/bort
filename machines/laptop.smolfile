@@ -12,6 +12,7 @@ workdir = "/root"
 init = [
   "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git gh openssh-client jq ripgrep xz-utils python3 just nix-bin",
   "curl -fsSL https://tailscale.com/install.sh | sh",
+  "curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball",
   "git clone --depth 1 --branch main https://github.com/jonlong/bort.git /root/bort",
   "/root/bort/setup.sh --worker",
   "mkdir -p /etc/nix && printf '\\nexperimental-features = nix-command flakes\\n' >> /etc/nix/nix.conf",
@@ -20,7 +21,14 @@ init = [
 # These services run on every boot; neither needs systemd inside the VM.
 # Enrollment is a separate, explicit action. Tailscale state persists on disk.
 entrypoint = ["/bin/sh", "-c"]
-cmd = ["set -e; mkdir -p /var/lib/tailscale /run/tailscale; nix-daemon & exec tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock"]
+cmd = ['''
+set -e
+mkdir -p /var/lib/tailscale /run/tailscale /var/lib/rex /run/rex
+nix-daemon &
+tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock &
+until [ -S /run/tailscale/tailscaled.sock ]; do sleep 0.2; done
+exec /usr/local/bin/rex server run --state-dir /var/lib/rex --tailscaled-socket /run/tailscale/tailscaled.sock --tailnet-allow-identified --extra-listen tailnet://:7297
+''']
 
 [network]
 block_private = true

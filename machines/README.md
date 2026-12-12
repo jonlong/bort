@@ -33,7 +33,7 @@ smolvm machine shell --name laptop
 
 An optional first argument chooses another machine name. The script uses the local Smolfile as-is, with no commit/push requirement or application revision parameter. It refuses existing names rather than deleting or reconfiguring them. After interrupted setup, inspect `smolvm machine logs --name laptop` before deciding what to do.
 
-The laptop definition sets 4 CPUs, 4 GiB RAM, and persistent disk storage. First-start provisioning installs development tools and runs `setup.sh --worker`. Nix and Tailscale daemons run on every boot. No nested virtualization, Docker daemon, Mac mounts, forwarded SSH agent, or credentials are supplied. Direct private-network egress is blocked; tailnet access uses Tailscale inside the guest.
+The laptop definition sets 4 CPUs, 4 GiB RAM, and persistent disk storage. First-start provisioning installs development tools and runs `setup.sh --worker`. Nix, Tailscale, and Rex (`tailnet://:7297`) run on every boot. No nested virtualization, Docker daemon, Mac mounts, forwarded SSH agent, or credentials are supplied. Direct private-network egress is blocked; tailnet access uses Tailscale inside the guest.
 
 ### Authorize separately
 

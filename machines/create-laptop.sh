@@ -46,7 +46,7 @@ smolvm machine start --name "$name"
 
 # start can return before the workload is ready. Require a value from the guest.
 ready=false
-probe='test -S /run/tailscale/tailscaled.sock && command -v node >/dev/null && command -v nix >/dev/null && command -v just >/dev/null && command -v git >/dev/null && printf BORT_LAPTOP_READY'
+probe='test -S /run/tailscale/tailscaled.sock && command -v node >/dev/null && command -v nix >/dev/null && command -v just >/dev/null && command -v git >/dev/null && command -v rex >/dev/null && printf BORT_LAPTOP_READY'
 for ((attempt = 0; attempt < 120; attempt++)); do
   if result=$(smolvm machine exec --name "$name" -- sh -c "$probe" 2>&1) && [[ ${result//$'\r'/} == BORT_LAPTOP_READY ]]; then
     ready=true
