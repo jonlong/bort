@@ -38,7 +38,7 @@ The laptop definition sets 4 CPUs, 4 GiB RAM, and persistent disk storage. First
 ### Authorize separately
 
 ```sh
-smolvm machine exec --name laptop -- \
+smolvm machine exec -it --name laptop -- \
   tailscale up --ssh --hostname=laptop --advertise-tags=tag:bort-laptop
 ```
 
