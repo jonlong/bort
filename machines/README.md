@@ -39,7 +39,7 @@ The laptop definition sets 4 CPUs, 4 GiB RAM, and persistent disk storage. First
 
 ```sh
 smolvm machine exec --name laptop -- \
-  tailscale up --ssh --hostname=laptop --advertise-tags=tag:bort-worker
+  tailscale up --ssh --hostname=laptop --advertise-tags=tag:bort-laptop
 ```
 
 Complete login and authorize the required tag and SSH access in your tailnet. The script does not mint auth keys, modify tailnet rules, replace another worker's identity, or change bort's worker selection.
