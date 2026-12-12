@@ -6,7 +6,6 @@ memory = 4096
 init = [
   "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git gh",
   "curl -fsSL https://tailscale.com/install.sh | sh",
-  "curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball",
   "git clone --depth 1 --branch main https://github.com/jonlong/bort.git /root/bort",
   "[ ! -x /root/bort/setup.sh ] || /root/bort/setup.sh --worker",
 ]
@@ -14,20 +13,22 @@ init = [
 entrypoint = ["/bin/sh", "-c"]
 cmd = ['''
 set -e
-mkdir -p /var/lib/tailscale /run/tailscale /run/rex
+mkdir -p /var/lib/tailscale /run/tailscale
 trap 'rm -f /run/ts-authkey' EXIT
 trap 'exit 1' HUP INT TERM
 (unset TS_AUTHKEY; exec tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock) &
+ts_pid=$!
 until [ -S /run/tailscale/tailscaled.sock ]; do sleep 0.2; done
 if ! tailscale status >/dev/null 2>&1; then
   (umask 077 && printf '%s' "$TS_AUTHKEY" > /run/ts-authkey)
-  tailscale up --auth-key=file:/run/ts-authkey --hostname=bort-worker --advertise-tags=tag:bort-worker
+  tailscale up --ssh --auth-key=file:/run/ts-authkey --hostname=bort-worker --advertise-tags=tag:bort-worker
   rm -f /run/ts-authkey
 fi
 unset TS_AUTHKEY
 rm -f /run/ts-authkey
-trap - EXIT HUP INT TERM
-exec /usr/local/bin/rex server run --state-dir /var/lib/rex --tailscaled-socket /run/tailscale/tailscaled.sock --tailnet-allow-identified --extra-listen tailnet://:7297
+trap - EXIT HUP
+trap 'kill -TERM "$ts_pid" 2>/dev/null; wait "$ts_pid"' TERM INT
+wait "$ts_pid"
 ''']
 
 [network]

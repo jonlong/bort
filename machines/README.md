@@ -5,7 +5,7 @@ bort owns these VM definitions and guest boot behavior. Hosts own service manage
 | Definition | Purpose |
 | --- | --- |
 | `coordinator.smolfile` | Coordinator with Tailscale and Rex |
-| `worker.smolfile` | Disposable execution worker with Tailscale and Rex |
+| `worker.smolfile` | Disposable execution worker with Tailscale SSH (no Rex server) |
 | `laptop.smolfile` | Persistent development worker hosted on a laptop |
 | `create-laptop.sh` | Local laptop creation and readiness checks |
 
