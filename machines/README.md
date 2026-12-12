@@ -28,18 +28,18 @@ On an Apple Silicon Mac:
 ```sh
 brew install smol-machines/tap/smolvm jq
 ./machines/create-laptop.sh
-smolvm machine shell --name laptop
+smolvm machine shell --name bort-laptop
 ```
 
-An optional first argument chooses another machine name. The script uses the local Smolfile as-is, with no commit/push requirement or application revision parameter. It refuses existing names rather than deleting or reconfiguring them. After interrupted setup, inspect `smolvm machine logs --name laptop` before deciding what to do.
+An optional first argument chooses another machine name. The script uses the local Smolfile as-is, with no commit/push requirement or application revision parameter. It refuses existing names rather than deleting or reconfiguring them. After interrupted setup, inspect `smolvm machine logs --name bort-laptop` before deciding what to do.
 
 The laptop definition sets 4 CPUs, 4 GiB RAM, and persistent disk storage. First-start provisioning installs development tools and runs `setup.sh --worker`. Nix, Tailscale, and Rex (`tailnet://:7297`) run on every boot. No nested virtualization, Docker daemon, Mac mounts, forwarded SSH agent, or credentials are supplied. Direct private-network egress is blocked; tailnet access uses Tailscale inside the guest.
 
 ### Authorize separately
 
 ```sh
-smolvm machine exec -it --name laptop -- \
-  tailscale up --ssh --hostname=laptop --advertise-tags=tag:bort-laptop
+smolvm machine exec -it --name bort-laptop -- \
+  tailscale up --ssh --hostname=bort-laptop --advertise-tags=tag:bort-laptop
 ```
 
 Complete login and authorize the required tag and SSH access in your tailnet. The script does not mint auth keys, modify tailnet rules, replace another worker's identity, or change bort's worker selection.
@@ -49,9 +49,9 @@ Configure project access and any required credentials explicitly inside the gues
 ### Return later
 
 ```sh
-smolvm machine stop --name laptop
-smolvm machine start --name laptop
-smolvm machine shell --name laptop
+smolvm machine stop --name bort-laptop
+smolvm machine start --name bort-laptop
+smolvm machine shell --name bort-laptop
 ```
 
 Disk contents and Tailscale identity persist. Keep durable files under `/root` or `/workspace`, not `/run` or `/tmp`. `machine delete` discards the guest's work and identity.

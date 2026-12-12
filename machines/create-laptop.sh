@@ -4,7 +4,7 @@ set -euo pipefail
 
 if [[ $# -gt 1 || ${1:-} == --help || ${1:-} == -h ]]; then
   echo "Usage: $0 [name]"
-  echo "Default: laptop. Requires native Apple Silicon macOS, smolvm, and jq."
+  echo "Default: bort-laptop. Requires native Apple Silicon macOS, smolvm, and jq."
   [[ $# -le 1 ]] && exit 0 || exit 2
 fi
 
@@ -19,7 +19,7 @@ for tool in smolvm jq; do
   fi
 done
 
-name=${1:-laptop}
+name=${1:-bort-laptop}
 if [[ ! $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
   echo "Use a machine name containing only letters, digits, underscores, or hyphens." >&2
   exit 2
