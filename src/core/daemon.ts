@@ -1,9 +1,20 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { open, readFile, stat, unlink } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { BortConfig } from "./config.js";
 import { ensureDirs } from "./config.js";
+
+const execute = promisify(execFile);
+
+/** Optional host-owned controller; standalone installs keep on-demand startup. */
+async function controlService(action: "start" | "stop" | "restart"): Promise<boolean> {
+  const controller = process.env.BORT_SERVICE_CONTROLLER;
+  if (!controller) return false;
+  await execute(controller, [action], { timeout: 60000 });
+  return true;
+}
 
 export interface DaemonStatus {
   readonly running: boolean;
@@ -111,27 +122,23 @@ export async function ensureDaemonRunning(config: BortConfig, timeoutMs = 15_000
       return false;
     }
 
-    const entryScript = process.argv[1];
-    if (!entryScript) {
-      throw new Error("Cannot determine bort CLI entry script to spawn daemon");
-    }
-
-    const nodeArgs: string[] = ["--disable-warning=ExperimentalWarning"];
-    if (entryScript.endsWith(".ts")) {
-      nodeArgs.push("--experimental-strip-types");
-    }
-    nodeArgs.push(entryScript, "serve");
-
-    const logFh = await open(config.logPath, "a", 0o600);
-    try {
-      const child = spawn(process.execPath, nodeArgs, {
-        detached: true,
-        stdio: ["ignore", logFh.fd, logFh.fd],
-        env: process.env,
-      });
-      child.unref();
-    } finally {
-      await logFh.close();
+    if (!await controlService("start")) {
+      const entryScript = process.argv[1];
+      if (!entryScript) throw new Error("Cannot determine bort CLI entry script to spawn daemon");
+      const nodeArgs: string[] = ["--disable-warning=ExperimentalWarning"];
+      if (entryScript.endsWith(".ts")) nodeArgs.push("--experimental-strip-types");
+      nodeArgs.push(entryScript, "serve");
+      const logFh = await open(config.logPath, "a", 0o600);
+      try {
+        const child = spawn(process.execPath, nodeArgs, {
+          detached: true,
+          stdio: ["ignore", logFh.fd, logFh.fd],
+          env: process.env,
+        });
+        child.unref();
+      } finally {
+        await logFh.close();
+      }
     }
 
     const deadline = Date.now() + timeoutMs;
@@ -149,6 +156,7 @@ export async function ensureDaemonRunning(config: BortConfig, timeoutMs = 15_000
 }
 
 export async function stopDaemon(config: BortConfig, timeoutMs = 8_000): Promise<boolean> {
+  if (await controlService("stop")) return true;
   const pid = await readLivePid(config);
   const live = await isSocketLive(config.sockPath);
   if (!pid && !live) {
@@ -173,6 +181,10 @@ export async function stopDaemon(config: BortConfig, timeoutMs = 8_000): Promise
 }
 
 export async function restartDaemon(config: BortConfig): Promise<void> {
+  if (await controlService("restart")) {
+    await ensureDaemonRunning(config);
+    return;
+  }
   await stopDaemon(config);
   await ensureDaemonRunning(config);
 }

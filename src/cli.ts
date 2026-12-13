@@ -88,6 +88,10 @@ async function main(): Promise<void> {
       break;
     }
     case "serve": {
+      if (process.env.BORT_SERVICE_CONTROLLER && process.env.BORT_SERVICE_CHILD !== "1") {
+        throw new Error("This installation is service-managed; use bort or bort restart instead of bort serve");
+      }
+      delete process.env.BORT_SERVICE_CHILD;
       const defaults = await createDefaults(config);
       const capabilities = createCapabilities(loadCapabilitiesConfig(config.stateDir), config.workDir);
       await runServe(config, defaults, capabilities);

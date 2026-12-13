@@ -19,6 +19,14 @@ First provisioning clones and builds current bort main inside the VM (so npm dep
 
 Each Smolfile contains its own every-boot startup command; there is no shared role script. Choose a guest subnet that does not overlap Tailscale's CGNAT address space.
 
+### Coordinator service lifetime
+
+The coordinator starts Supervisor as its foreground workload after network enrollment. Supervisor starts Rex and `bort serve` without requiring an attached client and restarts either if it exits. During shutdown it stops bort before Rex, allowing up to 30 seconds for the harness to close; the machine allows 45 seconds overall.
+
+`BORT_SERVICE_CONTROLLER` names the machine-owned lifecycle adapter. In this installation, `bort`, `bort stop`, and `bort restart` use that controller rather than spawning a detached daemon alongside the supervised one. Direct `bort serve` is reserved for the supervisor. Standalone installs without the controller retain on-demand startup. The controller does not change models, task behavior, or database format.
+
+Daemon output remains in `/var/lib/bort/bort.log`; supervisor diagnostics are in `/var/lib/bort/supervisor.log`. Existing VMs do not acquire this behavior merely by pulling the repo: the definition and its first-start provisioning must be applied through a state-preserving recreation. Never start supervision beside an existing standalone daemon; stop the old daemon first.
+
 ## Laptop
 
 The Mac hosts a persistent Linux worker. Project files and tools live inside the guest, not in mounted Mac folders.
