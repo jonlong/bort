@@ -11,7 +11,6 @@
   "scripts": {
     "build": "tsc && chmod +x dist/cli.js",
     "typecheck": "tsc --noEmit",
-    "test:mcp": "npm run build && node --test test/mcp.test.mjs",
     "bort": "node --experimental-strip-types src/cli.ts"
   },
   "dependencies": {

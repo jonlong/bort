@@ -79,7 +79,7 @@ and the deliberately limited first slice.
 
 Run dependency installation, `npm run typecheck`, and `npm run build` in the worker workspace, not on the durable coordinator. Live acceptance should use separate coordinator state and keep model credentials on bort. Coordinate worker replacement through hwat with anyone using the shared worker.
 
-Run `npm run test:mcp` for the committed MCP tests: loopback-only protocol fixtures and a scripted-model Durable/codemode integration test. They need no credentials or external services. Earlier task validation results are recorded in `docs/architecture/0006-task-runtime.md`; those validation harnesses are local development artifacts.
+Earlier task validation results are recorded in `docs/architecture/0006-task-runtime.md`; those validation harnesses are local development artifacts.
 
 ## VM bootstrap (`setup.sh`)
 

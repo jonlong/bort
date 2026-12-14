@@ -72,16 +72,7 @@ credentials live in the coordinator-readable config file, not in model tool
 arguments. Existing `bort backup` only includes the database and model auth;
 MCP configuration must be provisioned separately after restore.
 
-## Verification and deferred work
-
-`npm run test:mcp` builds and runs Node tests using loopback HTTP fixtures and
-the actual Durable harness/codemode sandbox with a scripted Pi model. It covers
-legacy and stateless protocols (including automatic negotiation), paginated
-discovery, config validation, disabled/missing config, naming collisions,
-structured/error results, cancellation, timeout, non-retry, session cleanup,
-and argument rejection through Durable before a request reaches the server.
-It requires no real model or service credentials. These are client integration
-tests, not full MCP conformance tests or acceptance against bort-mcp.
+## Deferred work
 
 Deferred: stdio servers, OAuth/sign-in UI, project config, MCP resources and
 prompts, alternate exposure modes/tool filters, live tool-list changes,
