@@ -24,11 +24,62 @@ Each task has a directory under `BORT_WORKER_WORK_DIR` (default `/var/tmp/bort-t
 
 After updating, rebuild and restart the daemon before using tasks. The worker needs Tailscale SSH with the tailnet rule described in `docs/architecture/0005-tasks.md`. See `0006-task-runtime.md` for technical boundaries and remaining acceptance tests.
 
+## MCP tools
+
+bort connects to owner-configured remote MCP servers using Pi's `pi-mcp` client.
+Create `$BORT_STATE_DIR/mcp.json` (default `/var/lib/bort/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "home": {
+      "url": "https://bort-mcp.example.ts.net/mcp",
+      "description": "Read-only home infrastructure tools",
+      "timeout": 30
+    }
+  }
+}
+```
+
+The URL is an example, not a deployed service. A missing file or empty
+`mcpServers` leaves MCP off. Restart bort after editing configuration or changing
+server tool definitions. Configured servers must be reachable at startup;
+connection/discovery failure prevents startup with the server name in the error.
+Set `enabled: false` to skip a server. Connections close when the daemon stops.
+If a session expires or a connection is lost, calls fail; restart bort to
+rediscover/reconnect. Failed calls are not automatically repeated.
+
+Tools are named `mcp__home__<tool>` and are available through codemode's
+`searchTools()`, `describeTool()`, `describeNamespace("mcp__home")`, and
+`tools.mcp__home__<tool>(args)`. Scripts receive the MCP result including
+`content`, `structuredContent`, and `isError`; server `_meta` is omitted.
+MCP calls originate on the coordinator even when a task's coding tools run on
+the worker.
+
+This first slice supports **Streamable HTTP tools only**, optional literal
+`headers`, `description`, `timeout` (seconds, default 60), `enabled`, and
+`protocol` (`auto` or `2026-07-28`). Unsupported options are rejected.
+There is no stdio process launching, OAuth, project-config discovery, command or
+environment expansion, resource/prompt integration, or live tool-list refresh.
+Pi CLI's `pi mcp` commands and `~/.pi/agent/mcp.json` do not configure bort.
+`mcp.json` is not currently included in `bort backup`; provision it separately
+when restoring or replacing the coordinator.
+
+**Trust:** only configure servers you trust. Their descriptions and results reach
+the model, and every tool they advertise is callable. Codemode is not a permission
+boundary, and `readOnlyHint` does not enforce read-only behavior. Authentication,
+access policy, read-only enforcement, and secret redaction belong on the server.
+Literal header credentials, if used, are readable inside bort; keep that file
+mode 0600. This does not put the UDM login in bort.
+
+See [the MCP design record](docs/architecture/0010-mcp-client.md) for boundaries
+and the deliberately limited first slice.
+
 ## Development verification
 
 Run dependency installation, `npm run typecheck`, and `npm run build` in the worker workspace, not on the durable coordinator. Live acceptance should use separate coordinator state and keep model credentials on bort. Coordinate worker replacement through hwat with anyone using the shared worker.
 
-Validation results are recorded in `docs/architecture/0006-task-runtime.md`; the validation harnesses are local development artifacts, not part of this repository.
+Run `npm run test:mcp` for the committed MCP tests: loopback-only protocol fixtures and a scripted-model Durable/codemode integration test. They need no credentials or external services. Earlier task validation results are recorded in `docs/architecture/0006-task-runtime.md`; those validation harnesses are local development artifacts.
 
 ## VM bootstrap (`setup.sh`)
 

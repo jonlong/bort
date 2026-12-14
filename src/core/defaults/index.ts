@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
@@ -8,11 +9,13 @@ import type { RuntimeOptions } from "../serve.js";
 import { createInstructions } from "./instructions.js";
 import { createWorkingDirectory } from "./working-directory.js";
 import { createModelDefaults } from "./models.js";
+import { createMcp } from "./mcp/index.js";
 
 /** Our chosen equipment and behavior for an ordinary agent. The runtime accepts other choices. */
 export async function createDefaults(config: BortConfig): Promise<RuntimeOptions> {
   const { models, model } = createModelDefaults(config.authPath);
   const images = await createNodePhotonImages();
+  const mcp = await createMcp(join(config.stateDir, "mcp.json"));
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
   return {
     models,
@@ -23,6 +26,7 @@ export async function createDefaults(config: BortConfig): Promise<RuntimeOptions
       createCodingTools({ images }),
       createFitImagesExtension(images),
       createCodemodeExtension({ sandbox }),
+      ...mcp.extensions,
     ],
     settings: {
       retry: { maxRetries: 3 },
@@ -30,6 +34,6 @@ export async function createDefaults(config: BortConfig): Promise<RuntimeOptions
       progress: { partialIntervalMs: 100, outputIntervalMs: 100, persistWithinMs: 1000 },
       toolExecution: "parallel",
     },
-    close: () => sandbox.close(),
+    close: async () => { await Promise.all([sandbox.close(), mcp.close()]); },
   };
 }
