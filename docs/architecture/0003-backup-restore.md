@@ -13,10 +13,10 @@ Instead of attaching a persistent block volume on `hwat` across `smolvm` rebuild
 
 - **`bort backup`**:
   - Takes a consistent SQLite snapshot using `node:sqlite`'s `backup()` API (works safely while `bort serve` is running in WAL mode—never copies raw `-wal`/`-shm` files).
-  - Stages `bort.sqlite`, `auth.json` (if present), and `manifest.json` (`{ formatVersion: 1, timestamp, files }`) in a private temp dir, streams a `tar` archive to `stdout` (all logs to `stderr`), and cleans up temp files on both success and failure.
+  - Stages `bort.sqlite`, `auth.json` and `device-id` (each if present; see [0011](0011-chatgpt-sign-in.md)), and `manifest.json` (`{ formatVersion: 1, timestamp, files }`) in a private temp dir, streams a `tar` archive to `stdout` (all logs to `stderr`), and cleans up temp files on both success and failure.
 - **`bort restore`**:
   - Refuses immediately if `bort serve` is running (probes `$STATE/bort.sock`).
   - Stages stdin into a sibling directory next to `$STATE` (same filesystem for atomic `rename()`).
-  - Validates tar entries *before* extraction: regular files only (no symlinks/hardlinks/devices), no absolute paths or `..`, only `{ manifest.json, bort.sqlite, auth.json }`.
+  - Validates tar entries *before* extraction: regular files only (no symlinks/hardlinks/devices), no absolute paths or `..`, only `{ manifest.json, bort.sqlite, auth.json, device-id }`. Archives without `device-id` still restore.
   - Validates `manifest.json` (`formatVersion === 1`) and runs `PRAGMA integrity_check` on the extracted SQLite DB.
   - Creates `$STATE` (`0700`) if missing, removes any leftover `-wal`/`-shm`/stale `bort.sock`, and atomically swaps files in with `0600` permissions.

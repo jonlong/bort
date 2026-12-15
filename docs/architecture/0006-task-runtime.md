@@ -10,7 +10,7 @@ All bort capabilities are bundled in **one native Pi Durable extension, `bort-ca
 
 The core provides runtime infrastructure: storage, generic conversations, tool execution through a supplied callback, observation, client connections, and lifecycle. It receives models, tool definitions, agent settings, and tuning as runtime options rather than making those choices itself. It runs with other supplied options and without the capability bundle.
 
-`core/defaults/` owns our opinionated agent setup: GitHub Copilot and the initial model/login method, shared instructions, the working-directory tool, coding tools, image handling, codemode, retries, compaction, and progress settings. `defaults/index.ts` assembles these choices. They are appliances supplied to the runtime, not hardcoded runtime infrastructure.
+`core/defaults/` owns our opinionated agent setup: model providers (GitHub Copilot, and OpenAI via Sign in with ChatGPT per [0011](0011-chatgpt-sign-in.md)) and the initial model/login method, shared instructions, the working-directory tool, coding tools, image handling, codemode, retries, compaction, and progress settings. `defaults/index.ts` assembles these choices. They are appliances supplied to the runtime, not hardcoded runtime infrastructure.
 
 The capability provides task identity, ownership, metadata, delegation policy, worker integration, and task-specific commands. The application entry point `src/cli.ts` composes the core with the bundle; core modules do not import capability implementations.
 

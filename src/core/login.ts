@@ -3,6 +3,7 @@ import type { AuthEvent, AuthInteraction, AuthPrompt, AuthType } from "@earendil
 import type { Models } from "@earendil-works/pi-ai/models";
 import type { BortConfig } from "./config.js";
 import { ensureDirs } from "./config.js";
+import { getOrCreateDeviceId } from "./device-id.js";
 
 export async function runLogin(config: BortConfig, models: Models, providerId: string, method: AuthType): Promise<void> {
   await ensureDirs(config);
@@ -59,7 +60,10 @@ export async function runLogin(config: BortConfig, models: Models, providerId: s
 
   try {
     console.log(`Logging in to ${providerId} (credentials -> ${config.authPath})...`);
-    await models.login(providerId, method, interaction, { agentName: "bort" });
+    await models.login(providerId, method, interaction, {
+      agentName: "bort",
+      getDeviceId: () => getOrCreateDeviceId(config.deviceIdPath),
+    });
     console.log("Login successful.");
   } finally {
     process.off("SIGINT", onSigInt);

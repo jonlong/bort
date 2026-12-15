@@ -64,7 +64,7 @@ Extend the Unix-socket protocol beyond `input` and `abort`:
 ## Deferred / Non-Goals
 
 - **Capability seam / MCP decision:** Parked for the next architecture record (evaluate MCP server with skills vs. a custom `bort` capability loader).
-- **Additional model providers:** Deferred beyond `github-copilot`.
+- **Additional model providers:** Deferred beyond `github-copilot`. (Later: [0011](0011-chatgpt-sign-in.md) adds Sign in with ChatGPT.)
 - **Multi-task orchestration:** `delegate_task` / multiple conversations / task search stay out of Harness v1.
 - **Extra `pi` TUI features:** Custom theme files, `@file` fuzzy picker, `!` local bash escape, `/tree` branching navigator, image clipboard paste.
 - **Unattended boot-time startup:** Auto-spawn covers interactive use; starting `bort serve` on VM boot before any client connects can be added later if unattended background triggers are introduced.

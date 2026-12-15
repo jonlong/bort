@@ -24,6 +24,26 @@ Each task has a directory under `BORT_WORKER_WORK_DIR` (default `/var/tmp/bort-t
 
 After updating, rebuild and restart the daemon before using tasks. The worker needs Tailscale SSH with the tailnet rule described in `docs/architecture/0005-tasks.md`. See `0006-task-runtime.md` for technical boundaries and remaining acceptance tests.
 
+## Model providers
+
+bort starts conversations on GitHub Copilot. It can also use a ChatGPT plan
+through OpenAI's Sign in with ChatGPT, as Pi does. Several providers can be signed
+in at once; `/model` lists the models of every signed-in provider.
+
+```sh
+bort login            # GitHub Copilot (device code), as before
+bort login openai     # Sign in with ChatGPT
+```
+
+`bort login openai` prints a link. Open it in any browser and approve bort's use
+of your plan. The browser then fails to load `http://127.0.0.1:1455/...` because
+that listener is inside the VM; copy that final URL from the address bar and paste
+it at the prompt. Then pick a model with `/model openai/gpt-6.2-sol` (per
+conversation; new tasks inherit it). `BORT_MODEL=openai/gpt-6.2-sol` only chooses
+the model for a newly created coordinator. ChatGPT usage counts against your plan;
+set a limit for bort in ChatGPT Settings > Usage. See
+[0011](docs/architecture/0011-chatgpt-sign-in.md).
+
 ## MCP tools
 
 bort connects to owner-configured remote MCP servers using Pi's `pi-mcp` client.

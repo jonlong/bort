@@ -26,7 +26,7 @@ Commands:
   (default)  Attach to the coordinator (auto-starts bort serve if needed)
   chat       Attach to the coordinator (--plain for plain text, --no-spawn to skip auto-start)
 ${Object.values(capabilityCli).map(command => `  ${command.usage}`).join("\n")}
-  login      Sign in to GitHub Copilot (device code flow)
+  login      Sign in to a model provider: login [provider] (default: BORT_MODEL's provider)
   serve      Run the durable coordinator daemon in the foreground
   status     Show daemon status (PID, socket, log path)
   stop       Stop the background coordinator daemon
@@ -84,7 +84,11 @@ async function main(): Promise<void> {
       break;
     case "login": {
       const { models, model, loginMethod } = createModelDefaults(config.authPath);
-      await runLogin(config, models, model.provider, loginMethod);
+      const providerId = rest[0] ?? model.provider;
+      if (!models.getProvider(providerId)) {
+        throw new Error(`Unknown provider "${providerId}". Providers: ${models.getProviders().map(p => p.id).join(", ")}`);
+      }
+      await runLogin(config, models, providerId, loginMethod);
       break;
     }
     case "serve": {
