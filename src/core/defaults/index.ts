@@ -19,7 +19,8 @@ export async function createDefaults(config: BortConfig): Promise<RuntimeOptions
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
   return {
     models,
-    agent: { model },
+    // No model unless BORT_MODEL names one; /login or /model chooses it for a new coordinator.
+    agent: model ? { model } : {},
     extensions: [
       createInstructions(config.stateDir),
       createWorkingDirectory(),

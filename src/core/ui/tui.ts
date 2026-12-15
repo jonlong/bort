@@ -47,7 +47,9 @@ import {
   VStack,
 } from "@earendil-works/pi-tui";
 import type { BortClient } from "../client.js";
+import { findLoginProvider, type Accounts } from "../login.js";
 import type { ModelInfo } from "../protocol.js";
+import { chooseProvider, loginInDialog, type LoginStyle } from "./tui-login.js";
 
 // Cinder Peak palette (24-bit ANSI helpers)
 const fg = (hex: string) => {
@@ -118,6 +120,21 @@ const editorTheme: EditorTheme = {
     noMatch: (s) => palette.dim(s),
   },
 };
+
+const loginStyle: LoginStyle = {
+  background: palette.noticeBg,
+  title: (s) => bold(palette.bright(s)),
+  text: palette.text,
+  dim: palette.dim,
+  accent: palette.cyan,
+  warn: palette.yellow,
+  selectList: editorTheme.selectList,
+};
+
+const LOGIN_COMMANDS: SlashCommand[] = [
+  { name: "login", description: "Sign in to a model provider (/login [provider])" },
+  { name: "logout", description: "Remove a provider's stored sign-in (/logout [provider])" },
+];
 
 const DEFAULT_THINKING_LEVELS: readonly ModelThinkingLevel[] = [
   "off",
@@ -789,7 +806,15 @@ class ThinkingPickerOverlay implements Component, Focusable {
  * Knows nothing about sockets or Pi Durable wire deltas—purely renders
  * TranscriptView and forwards user actions to BortClient.
  */
-export async function runTui(client: BortClient): Promise<void> {
+export type TuiOptions = {
+  /** Enables /login and /logout, which sign in on this machine as `bort login` does. */
+  readonly accounts?: Accounts;
+  /** Model to select after /login when the conversation has none yet (Pi does the same). */
+  readonly defaultModel?: (providerId: string) => { provider: string; modelId: string } | undefined;
+};
+
+export async function runTui(client: BortClient, options: TuiOptions = {}): Promise<void> {
+  const { accounts, defaultModel } = options;
   const terminal = new ProcessTerminal();
   const tui = new TuiAltScreen(terminal, undefined, undefined, { mouse: true, wheelScrollLines: "auto" });
 
@@ -812,7 +837,8 @@ export async function runTui(client: BortClient): Promise<void> {
 
   const inboxContainer = new Container();
   const editor = new Editor(tui, editorTheme, { paddingX: 1 });
-  const commands = [...SLASH_COMMANDS, ...client.getCommands().filter(command => !SLASH_COMMANDS.some(core => core.name === command.name))];
+  const builtins = accounts ? [...SLASH_COMMANDS, ...LOGIN_COMMANDS] : SLASH_COMMANDS;
+  const commands = [...builtins, ...client.getCommands().filter(command => !builtins.some(core => core.name === command.name))];
   editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, process.cwd(), null));
 
   const footerCwd = new Text("", 1, 0);
@@ -942,9 +968,10 @@ export async function runTui(client: BortClient): Promise<void> {
     // Last run failure
     if (live?.runFailure) {
       const detail = live.runFailure.detail ? `: ${live.runFailure.detail}` : "";
+      const next = live.runFailure.reason === "no_model" ? "/login or /model, then /continue" : "/continue to resume";
       transcript.addChild(
         new Text(
-          palette.red(`[run failed: ${live.runFailure.reason}${detail} — /continue to resume]`),
+          palette.red(`[run failed: ${live.runFailure.reason}${detail} — ${next}]`),
           1,
           0,
         ),
@@ -1124,6 +1151,46 @@ export async function runTui(client: BortClient): Promise<void> {
       const model = { provider, modelId: slash === -1 ? arg : arg.slice(slash + 1) };
       await client.configure({ model });
       setStatus(`model → ${model.provider}/${model.modelId}`, "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "login" && accounts) {
+      const provider = arg
+        ? findLoginProvider(accounts.providers, arg)
+        : await chooseProvider(tui, loginStyle, "Log in to", accounts.providers);
+      if (!provider) {
+        if (arg) setStatus(`unknown provider: ${arg} (${accounts.providers.map((p) => p.id).join(", ")})`, "error");
+        syncView(client.getTranscript());
+        return true;
+      }
+      if (!(await loginInDialog(tui, loginStyle, accounts, provider))) {
+        setStatus("login cancelled", "info");
+        syncView(client.getTranscript());
+        return true;
+      }
+      let message = `Logged in to ${provider.name}`;
+      const model = getAgent(client.getTranscript())?.model ? undefined : defaultModel?.(provider.id);
+      if (model) {
+        await client.configure({ model });
+        message += `. Selected ${model.modelId}`;
+      }
+      setStatus(message, "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (cmd === "logout" && accounts) {
+      const signedIn = await accounts.signedIn();
+      const provider = arg
+        ? findLoginProvider(signedIn, arg)
+        : signedIn.length > 0 ? await chooseProvider(tui, loginStyle, "Log out of", signedIn) : undefined;
+      if (provider) {
+        await accounts.logout(provider.id);
+        setStatus(`Logged out of ${provider.name}`, "info");
+      } else if (arg || signedIn.length === 0) {
+        setStatus(arg ? `not signed in to: ${arg}` : "no stored sign-ins", "error");
+      }
       syncView(client.getTranscript());
       return true;
     }

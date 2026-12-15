@@ -9,7 +9,7 @@ import {
   restartDaemon,
   stopDaemon,
 } from "./core/daemon.js";
-import { runLogin } from "./core/login.js";
+import { createAccounts, runLogin } from "./core/login.js";
 import { runServe } from "./core/serve.js";
 import { createDefaults } from "./core/defaults/index.js";
 import { createModelDefaults, defaultsEnvironmentHelp } from "./core/defaults/models.js";
@@ -26,7 +26,7 @@ Commands:
   (default)  Attach to the coordinator (auto-starts bort serve if needed)
   chat       Attach to the coordinator (--plain for plain text, --no-spawn to skip auto-start)
 ${Object.values(capabilityCli).map(command => `  ${command.usage}`).join("\n")}
-  login      Sign in to a model provider: login [provider] (default: BORT_MODEL's provider)
+  login      Sign in to a model provider: login <provider> (or /login in chat)
   serve      Run the durable coordinator daemon in the foreground
   status     Show daemon status (PID, socket, log path)
   stop       Stop the background coordinator daemon
@@ -52,7 +52,8 @@ async function runChat(config: ReturnType<typeof loadConfig>, args: string[], co
   if (usePlain) {
     await runPlainUI(client);
   } else {
-    await runTui(client);
+    const { models, defaultModel, loginMethod } = createModelDefaults(config.authPath);
+    await runTui(client, { accounts: createAccounts(config, models, loginMethod), defaultModel });
   }
 }
 
@@ -83,12 +84,8 @@ async function main(): Promise<void> {
       await runChat(config, rest);
       break;
     case "login": {
-      const { models, model, loginMethod } = createModelDefaults(config.authPath);
-      const providerId = rest[0] ?? model.provider;
-      if (!models.getProvider(providerId)) {
-        throw new Error(`Unknown provider "${providerId}". Providers: ${models.getProviders().map(p => p.id).join(", ")}`);
-      }
-      await runLogin(config, models, providerId, loginMethod);
+      const { models, loginMethod } = createModelDefaults(config.authPath);
+      await runLogin(createAccounts(config, models, loginMethod), rest[0]);
       break;
     }
     case "serve": {

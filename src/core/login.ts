@@ -5,8 +5,59 @@ import type { BortConfig } from "./config.js";
 import { ensureDirs } from "./config.js";
 import { getOrCreateDeviceId } from "./device-id.js";
 
-export async function runLogin(config: BortConfig, models: Models, providerId: string, method: AuthType): Promise<void> {
-  await ensureDirs(config);
+export type LoginProvider = { readonly id: string; readonly name: string };
+
+/**
+ * Sign-in to model providers, shared by `bort login` and the TUI's `/login` and `/logout` (as in Pi).
+ * It writes `auth.json` directly, like Pi's login; the daemon reads credentials per request, so a
+ * new sign-in applies without a restart or protocol message.
+ */
+export interface Accounts {
+  readonly authPath: string;
+  readonly providers: readonly LoginProvider[];
+  login(providerId: string, interaction: AuthInteraction): Promise<void>;
+  logout(providerId: string): Promise<void>;
+  /** Providers with a stored sign-in. */
+  signedIn(): Promise<readonly LoginProvider[]>;
+}
+
+export function createAccounts(config: BortConfig, models: Models, method: AuthType): Accounts {
+  const providers = models.getProviders()
+    .filter(provider => method === "oauth" ? provider.auth.oauth : provider.auth.apiKey?.login)
+    .map(provider => ({ id: provider.id, name: provider.auth.oauth?.name ?? provider.name }));
+  return {
+    authPath: config.authPath,
+    providers,
+    async login(providerId, interaction) {
+      await ensureDirs(config);
+      await models.login(providerId, method, interaction, {
+        agentName: "bort",
+        getDeviceId: () => getOrCreateDeviceId(config.deviceIdPath),
+      });
+    },
+    logout: providerId => models.logout(providerId),
+    async signedIn() {
+      const checks = await Promise.all(providers.map(async p => ((await models.checkAuth(p.id))?.type === method ? p : undefined)));
+      return checks.filter(p => p !== undefined);
+    },
+  };
+}
+
+/** Find a provider by ID or name, case-insensitively; unique prefixes match too. */
+export function findLoginProvider(providers: readonly LoginProvider[], ref: string): LoginProvider | undefined {
+  const query = ref.trim().toLowerCase();
+  const exact = providers.find(p => p.id.toLowerCase() === query || p.name.toLowerCase() === query);
+  if (exact) return exact;
+  const prefixed = providers.filter(p => p.id.toLowerCase().startsWith(query));
+  return prefixed.length === 1 ? prefixed[0] : undefined;
+}
+
+/** `bort login <provider>`: the line-based sign-in, like Pi's `pi auth login <provider>`. */
+export async function runLogin(accounts: Accounts, providerRef: string | undefined): Promise<void> {
+  const list = accounts.providers.map(p => `  ${p.id.padEnd(16)} ${p.name}`).join("\n");
+  if (!providerRef) throw new Error(`Usage: bort login <provider>\nProviders:\n${list}`);
+  const provider = findLoginProvider(accounts.providers, providerRef);
+  if (!provider) throw new Error(`Unknown provider "${providerRef}". Providers:\n${list}`);
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ac = new AbortController();
@@ -59,12 +110,9 @@ export async function runLogin(config: BortConfig, models: Models, providerId: s
   };
 
   try {
-    console.log(`Logging in to ${providerId} (credentials -> ${config.authPath})...`);
-    await models.login(providerId, method, interaction, {
-      agentName: "bort",
-      getDeviceId: () => getOrCreateDeviceId(config.deviceIdPath),
-    });
-    console.log("Login successful.");
+    console.log(`Logging in to ${provider.name} [${provider.id}] (credentials -> ${accounts.authPath})...`);
+    await accounts.login(provider.id, interaction);
+    console.log(`Logged in to ${provider.name}. Pick a model in bort with /model.`);
   } finally {
     process.off("SIGINT", onSigInt);
     rl.close();

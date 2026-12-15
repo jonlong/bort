@@ -163,6 +163,10 @@ export async function runPlainUI(client: BortClient): Promise<void> {
       const trimmed = line.trim();
       if (!trimmed) return;
       const match = /^\/(\S+)(?:\s+(.*))?$/.exec(trimmed);
+      if (match && ["login", "logout"].includes(match[1].toLowerCase())) {
+        console.error(`/${match[1]} needs the full TUI; in a shell, run: bort login <provider>`);
+        return;
+      }
       if (match && client.getCommands().some(command => command.name === match[1].toLowerCase())) {
         void client.runCommand(match[1].toLowerCase(), match[2] ?? "")
           .then(result => console.log(result.message))

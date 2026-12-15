@@ -26,23 +26,22 @@ After updating, rebuild and restart the daemon before using tasks. The worker ne
 
 ## Model providers
 
-bort starts conversations on GitHub Copilot. It can also use a ChatGPT plan
-through OpenAI's Sign in with ChatGPT, as Pi does. Several providers can be signed
-in at once; `/model` lists the models of every signed-in provider.
+bort can use GitHub Copilot and a ChatGPT plan (OpenAI's Sign in with ChatGPT).
+Neither is the default: sign in to the one you want, as in Pi. Several providers
+can be signed in at once; `/model` lists the models of every signed-in provider.
 
-```sh
-bort login            # GitHub Copilot (device code), as before
-bort login openai     # Sign in with ChatGPT
-```
+In chat, run `/login` (or `/login openai`). Open the link in any browser and
+approve bort's use of your plan. The browser then fails to load
+`http://127.0.0.1:1455/...`, because that listener is inside the VM; copy that
+final URL from the address bar and paste it into the dialog. If the conversation
+has no model yet, `/login` selects the provider's default (`openai/gpt-5.6-sol`,
+`github-copilot/claude-sonnet-5.5`); otherwise switch with `/model`. New tasks
+inherit their creator's model. `/logout` removes a stored sign-in.
 
-`bort login openai` prints a link. Open it in any browser and approve bort's use
-of your plan. The browser then fails to load `http://127.0.0.1:1455/...` because
-that listener is inside the VM; copy that final URL from the address bar and paste
-it at the prompt. Then pick a model with `/model openai/gpt-6.2-sol` (per
-conversation; new tasks inherit it). `BORT_MODEL=openai/gpt-6.2-sol` only chooses
-the model for a newly created coordinator. ChatGPT usage counts against your plan;
-set a limit for bort in ChatGPT Settings > Usage. See
-[0011](docs/architecture/0011-chatgpt-sign-in.md).
+Outside chat, `bort login <provider>` does the same in a plain terminal.
+`BORT_MODEL=provider/model` optionally picks the model for a newly created
+coordinator. ChatGPT usage counts against your plan; set a limit for bort in
+ChatGPT Settings > Usage. See [0011](docs/architecture/0011-chatgpt-sign-in.md).
 
 ## MCP tools
 

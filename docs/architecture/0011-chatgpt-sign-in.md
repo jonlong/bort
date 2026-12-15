@@ -4,9 +4,10 @@
 
 Add pi-ai's `openai` provider beside `github-copilot`, signed in through OpenAI's
 **Sign in with ChatGPT** (pi-ai's `openai-chatgpt` OAuth). Requests use the
-ChatGPT plan's allowance through `https://api.openai.com/v1` Responses. Copilot
-stays the default. This takes up 0004's deferred "additional providers" for one
-provider. It is not a general provider framework.
+ChatGPT plan's allowance through `https://api.openai.com/v1` Responses. Neither
+provider is a default: the owner signs in to one and picks it. Copilot is being
+phased out after a transition period. This takes up 0004's deferred "additional
+providers" for one provider. It is not a general provider framework.
 
 Design questions are answered by asking what Pi (`pi-coding-agent` 1.8.0, the
 version bort pins) does, then keeping what costs bort little.
@@ -31,13 +32,25 @@ the terms caveat above.
 | Question | Pi | bort |
 |---|---|---|
 | Several providers signed in at once? | Yes; one `auth.json` keyed by provider ID | Same. `auth.json` was already keyed by provider; no migration |
-| Choosing provider/model | `/model`; settings `defaultProvider`/`defaultModel`; `--model provider/id` | `/model` per conversation (existing). `BORT_MODEL` accepts `provider/model`; a bare ID still means Copilot. It seeds a new coordinator only; tasks inherit their creator's model |
-| Default ChatGPT model | `gpt-6.2-sol` for `openai` | Same, when picked; not the starting model |
-| Login | `/login [provider]`, `pi auth login <provider>` | `bort login [provider]`, defaulting to `BORT_MODEL`'s provider (Copilot). No TUI `/login` |
+| Default provider/model | No fixed default: settings `defaultProvider`/`defaultModel`, else a signed-in provider's default (`defaultModelPerProvider`); `/login` selects it when the session has no model | Same. A new coordinator has no model unless `BORT_MODEL=provider/model`. `/login` selects the provider's default only when the conversation has none: `openai/gpt-5.6-sol` (our choice; Pi uses `gpt-6.2-sol`), `github-copilot/claude-sonnet-5.5` (bort's earlier default) |
+| Switching models | `/model` | `/model` per conversation (existing); tasks inherit their creator's model |
+| Login | `/login [provider]` and `/logout` in the TUI; `pi auth login <provider>` | `/login [provider]` and `/logout [provider]` in the TUI; `bort login <provider>`. Not in `--plain` |
 | Headless sign-in | Open the link anywhere; paste the final redirect URL back if the callback can't reach Pi | Same. The callback listens on `127.0.0.1:1455` inside the VM, so paste the browser's final URL |
 | Host identity | `deviceId` in global settings, created on first use, sent as `ext_agent_host_id` | `$STATE/device-id`, created on first use by a login that needs it |
 | Token refresh | On demand under the credential-store lock (pi-ai) | Same pi-ai path in the daemon. No background refresher |
-| Cross-process auth lock | `proper-lockfile` | Not added. Writes now replace only their provider's entry, so `bort login` beside a refreshing daemon no longer loses the other entry |
+| Cross-process auth lock | `proper-lockfile` | Not added. Writes replace only their provider's entry, so a login beside a refreshing daemon no longer loses the other entry |
+
+## Where login runs
+
+Pi's `/login` runs in the process that owns the session. bort's TUI is a client
+of the daemon, so `/login` runs in the client, on the coordinator machine, and
+writes `auth.json` exactly as `bort login` does (`core/login.ts` `Accounts`). The
+daemon reads credentials per request, so a sign-in applies without a restart or
+any protocol change. After signing in, the TUI asks the daemon to set the
+conversation's model through the existing `configure` message, only when the
+conversation has none. Running login inside the daemon would need interactive
+prompts over the socket; nothing needs that today. The TUI receives `Accounts`
+and the per-provider defaults from `cli.ts`, so `core/ui` names no provider.
 
 ## Credentials, refresh, backup
 
@@ -64,6 +77,6 @@ interest form. bort is a public repo running on its owner's VM. Not legal advice
 
 ## Deferred
 
-`openai-codex`, more providers, a TUI `/login`/`/logout`, account-filtered
+`openai-codex`, more providers, `/login` in `--plain`, account-filtered
 OpenAI model lists (Pi 1.8 lists the full catalog too), a separate default model
 for tasks, and a cross-process credential lock.
