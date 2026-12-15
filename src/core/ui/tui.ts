@@ -24,14 +24,12 @@ import {
   type Component,
   Container,
   Editor,
-  type EditorTheme,
   type Focusable,
   fuzzyFilter,
   HStack,
   Input,
   Loader,
   Markdown,
-  type MarkdownTheme,
   matchesKey,
   ProcessTerminal,
   type ProgramStatus,
@@ -46,95 +44,11 @@ import {
   visibleWidth,
   VStack,
 } from "@earendil-works/pi-tui";
+import type { Accounts } from "../accounts.js";
 import type { BortClient } from "../client.js";
-import { findLoginProvider, type Accounts } from "../login.js";
 import type { ModelInfo } from "../protocol.js";
-import { chooseProvider, loginInDialog, type LoginStyle } from "./tui-login.js";
-
-// Cinder Peak palette (24-bit ANSI helpers)
-const fg = (hex: string) => {
-  const n = Number.parseInt(hex.slice(1), 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  return (s: string) => `\x1b[38;2;${r};${g};${b}m${s}\x1b[39m`;
-};
-
-const bg = (hex: string) => {
-  const n = Number.parseInt(hex.slice(1), 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  return (s: string) => `\x1b[48;2;${r};${g};${b}m${s}\x1b[49m`;
-};
-
-const bold = (s: string) => `\x1b[1m${s}\x1b[22m`;
-const italic = (s: string) => `\x1b[3m${s}\x1b[23m`;
-const strike = (s: string) => `\x1b[9m${s}\x1b[29m`;
-const underline = (s: string) => `\x1b[4m${s}\x1b[24m`;
-
-const palette = {
-  text: fg("#DDCCC6"),
-  bright: fg("#F2E7E3"),
-  muted: fg("#C0B0AB"),
-  dim: fg("#6D5A58"),
-  ember: fg("#FF6B4A"),
-  red: fg("#F25C4A"),
-  green: fg("#97AD72"),
-  yellow: fg("#F0A04F"),
-  blue: fg("#9188C4"),
-  cyan: fg("#8FB2A8"),
-  userBg: bg("#2E1C1E"),
-  thinkingBg: bg("#1E1A22"),
-  toolPendingBg: bg("#231A1B"),
-  toolSuccessBg: bg("#20261D"),
-  toolErrorBg: bg("#301A19"),
-  noticeBg: bg("#241F22"),
-  inboxBg: bg("#261E1B"),
-};
-
-const markdownTheme: MarkdownTheme = {
-  heading: (s) => bold(palette.yellow(s)),
-  link: (s) => underline(palette.cyan(s)),
-  linkUrl: (s) => palette.muted(s),
-  code: (s) => palette.cyan(s),
-  codeBlock: (s) => palette.green(s),
-  codeBlockBorder: (s) => palette.dim(s),
-  quote: (s) => italic(palette.muted(s)),
-  quoteBorder: (s) => palette.dim(s),
-  hr: (s) => palette.dim(s),
-  listBullet: (s) => palette.muted(s),
-  bold,
-  italic,
-  strikethrough: strike,
-  underline,
-};
-
-const editorTheme: EditorTheme = {
-  borderColor: (s) => palette.ember(s),
-  selectList: {
-    selectedPrefix: (s) => palette.ember(s),
-    selectedText: (s) => bold(palette.bright(s)),
-    description: (s) => palette.muted(s),
-    scrollInfo: (s) => palette.dim(s),
-    noMatch: (s) => palette.dim(s),
-  },
-};
-
-const loginStyle: LoginStyle = {
-  background: palette.noticeBg,
-  title: (s) => bold(palette.bright(s)),
-  text: palette.text,
-  dim: palette.dim,
-  accent: palette.cyan,
-  warn: palette.yellow,
-  selectList: editorTheme.selectList,
-};
-
-const LOGIN_COMMANDS: SlashCommand[] = [
-  { name: "login", description: "Sign in to a model provider (/login [provider])" },
-  { name: "logout", description: "Remove a provider's stored sign-in (/logout [provider])" },
-];
+import { bold, editorTheme, italic, markdownTheme, palette } from "./theme.js";
+import { createLoginCommands } from "./tui-login.js";
 
 const DEFAULT_THINKING_LEVELS: readonly ModelThinkingLevel[] = [
   "off",
@@ -809,12 +723,9 @@ class ThinkingPickerOverlay implements Component, Focusable {
 export type TuiOptions = {
   /** Enables /login and /logout, which sign in on this machine as `bort login` does. */
   readonly accounts?: Accounts;
-  /** Model to select after /login when the conversation has none yet (Pi does the same). */
-  readonly defaultModel?: (providerId: string) => { provider: string; modelId: string } | undefined;
 };
 
 export async function runTui(client: BortClient, options: TuiOptions = {}): Promise<void> {
-  const { accounts, defaultModel } = options;
   const terminal = new ProcessTerminal();
   const tui = new TuiAltScreen(terminal, undefined, undefined, { mouse: true, wheelScrollLines: "auto" });
 
@@ -837,7 +748,12 @@ export async function runTui(client: BortClient, options: TuiOptions = {}): Prom
 
   const inboxContainer = new Container();
   const editor = new Editor(tui, editorTheme, { paddingX: 1 });
-  const builtins = accounts ? [...SLASH_COMMANDS, ...LOGIN_COMMANDS] : SLASH_COMMANDS;
+  const login = options.accounts && createLoginCommands({
+    tui,
+    hasModel: () => getAgent(client.getTranscript())?.model !== undefined,
+    setModel: model => client.configure({ model }),
+  }, options.accounts);
+  const builtins = [...SLASH_COMMANDS, ...(login?.commands ?? [])];
   const commands = [...builtins, ...client.getCommands().filter(command => !builtins.some(core => core.name === command.name))];
   editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, process.cwd(), null));
 
@@ -1155,42 +1071,9 @@ export async function runTui(client: BortClient, options: TuiOptions = {}): Prom
       return true;
     }
 
-    if (cmd === "login" && accounts) {
-      const provider = arg
-        ? findLoginProvider(accounts.providers, arg)
-        : await chooseProvider(tui, loginStyle, "Log in to", accounts.providers);
-      if (!provider) {
-        if (arg) setStatus(`unknown provider: ${arg} (${accounts.providers.map((p) => p.id).join(", ")})`, "error");
-        syncView(client.getTranscript());
-        return true;
-      }
-      if (!(await loginInDialog(tui, loginStyle, accounts, provider))) {
-        setStatus("login cancelled", "info");
-        syncView(client.getTranscript());
-        return true;
-      }
-      let message = `Logged in to ${provider.name}`;
-      const model = getAgent(client.getTranscript())?.model ? undefined : defaultModel?.(provider.id);
-      if (model) {
-        await client.configure({ model });
-        message += `. Selected ${model.modelId}`;
-      }
-      setStatus(message, "info");
-      syncView(client.getTranscript());
-      return true;
-    }
-
-    if (cmd === "logout" && accounts) {
-      const signedIn = await accounts.signedIn();
-      const provider = arg
-        ? findLoginProvider(signedIn, arg)
-        : signedIn.length > 0 ? await chooseProvider(tui, loginStyle, "Log out of", signedIn) : undefined;
-      if (provider) {
-        await accounts.logout(provider.id);
-        setStatus(`Logged out of ${provider.name}`, "info");
-      } else if (arg || signedIn.length === 0) {
-        setStatus(arg ? `not signed in to: ${arg}` : "no stored sign-ins", "error");
-      }
+    if (login?.handles(cmd)) {
+      const status = await login.run(cmd, arg);
+      if (status) setStatus(status.message, status.kind);
       syncView(client.getTranscript());
       return true;
     }

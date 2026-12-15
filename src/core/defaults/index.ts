@@ -8,12 +8,13 @@ import type { BortConfig } from "../config.js";
 import type { RuntimeOptions } from "../serve.js";
 import { createInstructions } from "./instructions.js";
 import { createWorkingDirectory } from "./working-directory.js";
-import { createModelDefaults } from "./models.js";
+import { createModelDefaults, initialModel } from "./models.js";
 import { createMcp } from "./mcp/index.js";
 
 /** Our chosen equipment and behavior for an ordinary agent. The runtime accepts other choices. */
 export async function createDefaults(config: BortConfig): Promise<RuntimeOptions> {
-  const { models, model } = createModelDefaults(config.authPath);
+  const { models } = createModelDefaults(config);
+  const model = initialModel();
   const images = await createNodePhotonImages();
   const mcp = await createMcp(join(config.stateDir, "mcp.json"));
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });

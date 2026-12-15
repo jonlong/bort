@@ -1,4 +1,5 @@
 import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
+import type { ModelRef } from "@earendil-works/pi-durable";
 import {
   Box,
   type Component,
@@ -10,24 +11,15 @@ import {
   replaceControlCharacters,
   type SelectItem,
   SelectList,
-  type SelectListTheme,
+  type SlashCommand,
   Spacer,
   Text,
   type TUI,
 } from "@earendil-works/pi-tui";
-import type { Accounts, LoginProvider } from "../login.js";
+import { findProvider, type Accounts, type LoginProvider } from "../accounts.js";
+import { bold, editorTheme, palette } from "./theme.js";
 
-/** The TUI's colors, passed in so this file stays independent of tui.ts. */
-export type LoginStyle = {
-  readonly background: (s: string) => string;
-  readonly title: (s: string) => string;
-  readonly text: (s: string) => string;
-  readonly dim: (s: string) => string;
-  readonly accent: (s: string) => string;
-  readonly warn: (s: string) => string;
-  readonly selectList: SelectListTheme;
-};
-
+const title = (s: string) => bold(palette.bright(s));
 const CANCELLED = "Login cancelled";
 
 /** A titled overlay offering a list (providers, or a login flow's select prompt). */
@@ -37,12 +29,12 @@ class ChoiceOverlay implements Component, Focusable {
   readonly #box: Box;
   readonly #list: SelectList;
 
-  constructor(style: LoginStyle, title: string, items: SelectItem[], onSelect: (value: string) => void, onCancel: () => void) {
-    this.#list = new SelectList(items, 10, style.selectList);
+  constructor(heading: string, items: SelectItem[], onSelect: (value: string) => void, onCancel: () => void) {
+    this.#list = new SelectList(items, 10, editorTheme.selectList);
     this.#list.onSelect = item => onSelect(item.value);
     this.#list.onCancel = onCancel;
-    this.#box = new Box(1, 1, style.background);
-    this.#box.addChild(new Text(`${style.title(title)}  ${style.dim("↑↓ navigate · Enter select · Esc cancel")}`, 0, 0));
+    this.#box = new Box(1, 1, palette.noticeBg);
+    this.#box.addChild(new Text(`${title(heading)}  ${palette.dim("↑↓ navigate · Enter select · Esc cancel")}`, 0, 0));
     this.#box.addChild(new Spacer(1));
     this.#box.addChild(this.#list);
   }
@@ -61,7 +53,7 @@ class ChoiceOverlay implements Component, Focusable {
 }
 
 /** Pick one provider in an overlay; undefined when cancelled. */
-export function chooseProvider(tui: TUI, style: LoginStyle, title: string, providers: readonly LoginProvider[]): Promise<LoginProvider | undefined> {
+function chooseProvider(tui: TUI, heading: string, providers: readonly LoginProvider[]): Promise<LoginProvider | undefined> {
   return new Promise(resolve => {
     const done = (provider: LoginProvider | undefined) => {
       handle.hide();
@@ -69,7 +61,7 @@ export function chooseProvider(tui: TUI, style: LoginStyle, title: string, provi
       resolve(provider);
     };
     const items = providers.map(p => ({ value: p.id, label: p.id, description: p.name }));
-    const overlay = new ChoiceOverlay(style, title, items, id => done(providers.find(p => p.id === id)), () => done(undefined));
+    const overlay = new ChoiceOverlay(heading, items, id => done(providers.find(p => p.id === id)), () => done(undefined));
     const handle = tui.showOverlay(overlay, { width: "70%", maxHeight: "60%", anchor: "center" });
     tui.requestRender();
   });
@@ -83,7 +75,6 @@ class LoginDialog implements Component, Focusable {
   readonly capturesViewportInput = true;
   readonly #abort = new AbortController();
   readonly #tui: TUI;
-  readonly #style: LoginStyle;
   readonly #box: Box;
   readonly #content = new Container();
   readonly #input = new Input();
@@ -92,11 +83,10 @@ class LoginDialog implements Component, Focusable {
   #pending: { resolve(value: string): void; reject(error: Error): void } | undefined;
   #focused = false;
 
-  constructor(tui: TUI, style: LoginStyle, provider: LoginProvider) {
+  constructor(tui: TUI, provider: LoginProvider) {
     this.#tui = tui;
-    this.#style = style;
-    this.#box = new Box(1, 1, style.background);
-    this.#box.addChild(new Text(`${style.title(`Log in to ${provider.name}`)}  ${style.dim("Esc cancel")}`, 0, 0));
+    this.#box = new Box(1, 1, palette.noticeBg);
+    this.#box.addChild(new Text(`${title(`Log in to ${provider.name}`)}  ${palette.dim("Esc cancel")}`, 0, 0));
     this.#box.addChild(this.#content);
     this.#input.onSubmit = value => this.#settle(value.trim());
   }
@@ -120,44 +110,42 @@ class LoginDialog implements Component, Focusable {
   }
 
   notify(event: AuthEvent): void {
-    const s = this.#style;
     const safe = replaceControlCharacters;
     this.#content.addChild(new Spacer(1));
     switch (event.type) {
       case "auth_url":
         this.#url = event.url;
-        this.#line(s.accent(hyperlink(safe(event.url), event.url)));
-        this.#line(s.dim("Cmd/Ctrl+click to open · Ctrl+X to copy"));
-        if (event.instructions) this.#line(s.warn(safe(event.instructions)));
+        this.#line(palette.cyan(hyperlink(safe(event.url), event.url)));
+        this.#line(palette.dim("Cmd/Ctrl+click to open · Ctrl+X to copy"));
+        if (event.instructions) this.#line(palette.yellow(safe(event.instructions)));
         break;
       case "device_code":
-        this.#line(s.accent(hyperlink(safe(event.verificationUri), event.verificationUri)));
-        this.#line(s.warn(`Enter code: ${safe(event.userCode)}`));
-        this.#line(s.dim("Waiting for authentication..."));
+        this.#line(palette.cyan(hyperlink(safe(event.verificationUri), event.verificationUri)));
+        this.#line(palette.yellow(`Enter code: ${safe(event.userCode)}`));
+        this.#line(palette.dim("Waiting for authentication..."));
         break;
       case "info":
-        this.#line(s.text(safe(event.message)));
+        this.#line(palette.text(safe(event.message)));
         for (const link of event.links ?? []) {
-          this.#line(s.accent(hyperlink(safe(link.label ? `${link.label}: ${link.url}` : link.url), link.url)));
+          this.#line(palette.cyan(hyperlink(safe(link.label ? `${link.label}: ${link.url}` : link.url), link.url)));
         }
         break;
       case "progress":
-        this.#line(s.dim(safe(event.message)));
+        this.#line(palette.dim(safe(event.message)));
         break;
     }
   }
 
   prompt(prompt: AuthPrompt): Promise<string> {
-    const s = this.#style;
     this.#content.addChild(new Spacer(1));
-    this.#line(s.text(replaceControlCharacters(prompt.message)));
+    this.#line(palette.text(replaceControlCharacters(prompt.message)));
     if (prompt.type === "select") {
-      this.#list = new SelectList(prompt.options.map(o => ({ value: o.id, label: o.label, description: o.description })), 8, s.selectList);
+      this.#list = new SelectList(prompt.options.map(o => ({ value: o.id, label: o.label, description: o.description })), 8, editorTheme.selectList);
       this.#list.onSelect = item => this.#settle(item.value);
       this.#list.onCancel = () => this.cancel();
       this.#content.addChild(this.#list);
     } else {
-      if (prompt.placeholder) this.#line(s.dim(`e.g. ${replaceControlCharacters(prompt.placeholder)}`));
+      if (prompt.placeholder) this.#line(palette.dim(`e.g. ${replaceControlCharacters(prompt.placeholder)}`));
       this.#input.setValue("");
       this.#content.addChild(this.#input);
     }
@@ -178,7 +166,7 @@ class LoginDialog implements Component, Focusable {
     this.#list = undefined;
     if (error) pending.reject(error);
     else {
-      this.#line(this.#style.dim(`> ${value ?? ""}`));
+      this.#line(palette.dim(`> ${value ?? ""}`));
       pending.resolve(value ?? "");
     }
   }
@@ -195,7 +183,7 @@ class LoginDialog implements Component, Focusable {
     }
     if (matchesKey(data, "ctrl+x") && this.#url) {
       process.stdout.write(`\x1b]52;c;${Buffer.from(this.#url).toString("base64")}\x07`);
-      this.#line(this.#style.dim("Copied the link (if your terminal allows OSC 52 clipboard writes)."));
+      this.#line(palette.dim("Copied the link (if your terminal allows OSC 52 clipboard writes)."));
       return;
     }
     if (!this.#pending) return;
@@ -214,8 +202,8 @@ class LoginDialog implements Component, Focusable {
 }
 
 /** Run one provider's sign-in in a dialog. Resolves false when cancelled; rejects when it fails. */
-export async function loginInDialog(tui: TUI, style: LoginStyle, accounts: Accounts, provider: LoginProvider): Promise<boolean> {
-  const dialog = new LoginDialog(tui, style, provider);
+async function loginInDialog(tui: TUI, accounts: Accounts, provider: LoginProvider): Promise<boolean> {
+  const dialog = new LoginDialog(tui, provider);
   const handle = tui.showOverlay(dialog, { width: "80%", maxHeight: "80%", anchor: "center" });
   tui.requestRender();
   const interaction: AuthInteraction = {
@@ -233,4 +221,49 @@ export async function loginInDialog(tui: TUI, style: LoginStyle, accounts: Accou
     handle.hide();
     tui.requestRender();
   }
+}
+
+/** What the login commands need from the TUI: somewhere to draw, and the conversation's model. */
+export type LoginHost = {
+  readonly tui: TUI;
+  hasModel(): boolean;
+  setModel(model: ModelRef): Promise<void>;
+};
+
+export type CommandStatus = { readonly message: string; readonly kind: "info" | "error" } | undefined;
+
+/** Pi's `/login [provider]` and `/logout [provider]`, for a TUI to list and dispatch. */
+export function createLoginCommands(host: LoginHost, accounts: Accounts) {
+  const { tui } = host;
+  const commands: readonly SlashCommand[] = [
+    { name: "login", description: "Sign in to a model provider (/login [provider])" },
+    { name: "logout", description: "Remove a provider's stored sign-in (/logout [provider])" },
+  ];
+
+  async function login(arg: string): Promise<CommandStatus> {
+    const provider = arg ? findProvider(accounts.providers, arg) : await chooseProvider(tui, "Log in to", accounts.providers);
+    if (!provider) {
+      return arg ? { message: `unknown provider: ${arg} (${accounts.providers.map(p => p.id).join(", ")})`, kind: "error" } : undefined;
+    }
+    if (!(await loginInDialog(tui, accounts, provider))) return { message: "login cancelled", kind: "info" };
+    // As in Pi: give a conversation without a model the provider's default; never replace a chosen one.
+    const model = host.hasModel() ? undefined : accounts.defaultModel(provider.id);
+    if (model) await host.setModel(model);
+    return { message: `Logged in to ${provider.name}${model ? `. Selected ${model.modelId}` : ""}`, kind: "info" };
+  }
+
+  async function logout(arg: string): Promise<CommandStatus> {
+    const signedIn = await accounts.signedIn();
+    if (signedIn.length === 0) return { message: "no stored sign-ins", kind: "error" };
+    const provider = arg ? findProvider(signedIn, arg) : await chooseProvider(tui, "Log out of", signedIn);
+    if (!provider) return arg ? { message: `not signed in to: ${arg}`, kind: "error" } : undefined;
+    await accounts.logout(provider.id);
+    return { message: `Logged out of ${provider.name}`, kind: "info" };
+  }
+
+  return {
+    commands,
+    handles: (name: string) => commands.some(command => command.name === name),
+    run: (name: string, arg: string) => (name === "login" ? login(arg) : logout(arg)),
+  };
 }

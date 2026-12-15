@@ -44,13 +44,28 @@ the terms caveat above.
 
 Pi's `/login` runs in the process that owns the session. bort's TUI is a client
 of the daemon, so `/login` runs in the client, on the coordinator machine, and
-writes `auth.json` exactly as `bort login` does (`core/login.ts` `Accounts`). The
-daemon reads credentials per request, so a sign-in applies without a restart or
-any protocol change. After signing in, the TUI asks the daemon to set the
-conversation's model through the existing `configure` message, only when the
-conversation has none. Running login inside the daemon would need interactive
-prompts over the socket; nothing needs that today. The TUI receives `Accounts`
-and the per-provider defaults from `cli.ts`, so `core/ui` names no provider.
+writes `auth.json` exactly as `bort login` does. The daemon reads credentials per
+request, so a sign-in applies without a restart or any protocol change. After
+signing in, the TUI asks the daemon to set the conversation's model through the
+existing `configure` message, only when the conversation has none. Running login
+inside the daemon would need interactive prompts over the socket; nothing needs
+that today.
+
+## Modules
+
+- `core/accounts.ts`: `Accounts`, the one sign-in interface (providers, login,
+  logout, signed-in providers, each provider's default model). It owns pi-ai's
+  login options: the agent name and the device ID.
+- `core/defaults/models.ts`: our choices. Registers the providers, builds
+  `Accounts` with the sign-in method and default models, and reads `BORT_MODEL`
+  for startup only (`initialModel`).
+- `core/ui/login-prompt.ts` and `core/ui/tui-login.ts`: two renderers of a
+  sign-in, line-based for `bort login` and a dialog for the TUI. `tui-login.ts`
+  also owns `/login` and `/logout`; `tui.ts` only lists and dispatches them, and
+  gives them a small host (overlays, whether the conversation has a model, set one).
+- `core/ui/theme.ts`: the TUI palette, shared by `tui.ts` and `tui-login.ts`.
+
+`cli.ts` passes `Accounts` to both renderers, so no UI module names a provider.
 
 ## Credentials, refresh, backup
 

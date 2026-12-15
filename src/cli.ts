@@ -9,13 +9,13 @@ import {
   restartDaemon,
   stopDaemon,
 } from "./core/daemon.js";
-import { createAccounts, runLogin } from "./core/login.js";
 import { runServe } from "./core/serve.js";
 import { createDefaults } from "./core/defaults/index.js";
 import { createModelDefaults, defaultsEnvironmentHelp } from "./core/defaults/models.js";
 import {
   createCapabilities, loadCapabilitiesConfig, capabilityCli, capabilitiesEnvironmentHelp,
 } from "./extensions/bort-capabilities/index.js";
+import { runLoginPrompt } from "./core/ui/login-prompt.js";
 import { runPlainUI } from "./core/ui/plain.js";
 import { runTui } from "./core/ui/tui.js";
 
@@ -52,8 +52,7 @@ async function runChat(config: ReturnType<typeof loadConfig>, args: string[], co
   if (usePlain) {
     await runPlainUI(client);
   } else {
-    const { models, defaultModel, loginMethod } = createModelDefaults(config.authPath);
-    await runTui(client, { accounts: createAccounts(config, models, loginMethod), defaultModel });
+    await runTui(client, { accounts: createModelDefaults(config).accounts });
   }
 }
 
@@ -84,8 +83,7 @@ async function main(): Promise<void> {
       await runChat(config, rest);
       break;
     case "login": {
-      const { models, loginMethod } = createModelDefaults(config.authPath);
-      await runLogin(createAccounts(config, models, loginMethod), rest[0]);
+      await runLoginPrompt(createModelDefaults(config).accounts, rest[0]);
       break;
     }
     case "serve": {
