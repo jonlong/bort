@@ -60,8 +60,9 @@ expiry and persists the replacement before releasing the store. A coordinator
 idle for more than 30 days needs `bort login openai` again; Pi has the same
 property and we did not add a keep-alive.
 
-`bort backup` carries `auth.json` and, when present, `device-id` (see 0003), so
-a restored coordinator is the same host with the same login. Because refresh
+This changes 0003's archive: `device-id` joins `auth.json` as an optional file in
+the backup and in restore's allowlist (format version unchanged; archives without
+it still restore), so a restored coordinator is the same host with the same login. Because refresh
 tokens rotate, restoring an archive taken before a later refresh restores a
 spent token and requires signing in again. In `just bort-rebuild` the gap is the
 seconds between backup and VM deletion.
