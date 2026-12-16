@@ -41,7 +41,7 @@ inherit their creator's model. `/logout` removes a stored sign-in.
 Outside chat, `bort login <provider>` does the same in a plain terminal.
 `BORT_MODEL=provider/model` optionally picks the model for a newly created
 coordinator. ChatGPT usage counts against your plan; set a limit for bort in
-ChatGPT Settings > Usage. See [0011](docs/architecture/0011-chatgpt-sign-in.md).
+ChatGPT Settings > Usage. See [0012](docs/architecture/0012-chatgpt-sign-in.md).
 
 ## MCP tools
 
