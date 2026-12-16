@@ -14,10 +14,6 @@ if [ "${GH_TOKEN+x}" != x ]; then
     echo "gh: worker GitHub credential placeholder is empty or unreadable; restart or recreate bort-worker" >&2
     exit 1
   fi
-  case "$GH_TOKEN" in
-    SMOL_PLACEHOLDER_*) ;;
-    *) echo "gh: worker GitHub credential placeholder is invalid; restart or recreate bort-worker" >&2; exit 1 ;;
-  esac
   export GH_TOKEN
 fi
 
