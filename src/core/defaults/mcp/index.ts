@@ -6,26 +6,30 @@ import {
   mcpNamespace, mcpServerSummary, normalizeMcpInputSchema, toLlmContent, type Tool,
 } from "@earendil-works/pi-mcp";
 import { loadMcpConfig } from "./config.js";
+import { listSkills, skillsCapability, type McpSkill } from "./skills-protocol.js";
+import { createMcpSkillsExtension } from "./skills.js";
 
 /** Connect and discover tools before Durable resumes. Owns every opened connection until close(). */
 export async function createMcp(path: string): Promise<{ extensions: Extension[]; close(): Promise<void> }> {
   const servers = await loadMcpConfig(path);
   const clients: McpClient[] = [];
-  const discovered: { name: string; client: McpClient; tools: Tool[]; description?: string }[] = [];
+  const discovered: { name: string; client: McpClient; tools: Tool[]; skills: McpSkill[]; description?: string }[] = [];
   const close = async () => { await Promise.allSettled(clients.map(client => client.close())); };
   try {
     for (const { name, config } of servers) {
       const client = new McpClient({ name: "bort", version: "1", protocol: config.protocol, requestTimeoutMs: (config.timeout ?? 60) * 1000 });
       clients.push(client);
       let tools: Tool[];
+      let skills: McpSkill[];
       try {
         await client.connect(new StreamableHttpTransport({ url: config.url, headers: config.headers }));
-        tools = await client.listTools();
+        tools = client.serverCapabilities?.tools ? await client.listTools() : [];
+        skills = skillsCapability(client) ? await listSkills(client) : [];
       } catch {
         // Transport errors can contain response bodies or credential-bearing URLs. Do not copy them into logs.
         throw new Error(`Cannot connect to or discover MCP server "${name}"; check its availability, authentication, and configuration`);
       }
-      discovered.push({ name, client, tools, description: config.description });
+      discovered.push({ name, client, tools, skills, description: config.description });
     }
     const counts = new Map<string, number>();
     for (const { name, tools } of discovered) {
@@ -52,7 +56,7 @@ export async function createMcp(path: string): Promise<{ extensions: Extension[]
         tools: registrations,
       });
     });
-    return { extensions, close };
+    return { extensions: [createMcpSkillsExtension(discovered), ...extensions], close };
   } catch (error) {
     await close();
     throw error;

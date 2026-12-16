@@ -74,7 +74,8 @@ MCP configuration must be provisioned separately after restore.
 
 ## Deferred work
 
-Deferred: stdio servers, OAuth/sign-in UI, project config, MCP resources and
-prompts, alternate exposure modes/tool filters, live tool-list changes,
+Deferred: stdio servers, OAuth/sign-in UI, project config, generic MCP resources
+and prompts (the Skills-specific resource contract is taken up by 0013),
+alternate exposure modes/tool filters, live tool-list changes,
 reconnection/session recovery, and a real tailnet-server acceptance test.
 No Pi upgrade or production restart is part of this PR.

@@ -10,6 +10,7 @@
   },
   "scripts": {
     "build": "tsc && chmod +x dist/cli.js",
+    "test": "npm run build && node --test dist/core/defaults/mcp/*.test.js",
     "typecheck": "tsc --noEmit",
     "bort": "node --experimental-strip-types src/cli.ts"
   },
@@ -20,7 +21,8 @@
     "@earendil-works/pi-durable": "1.8.0",
     "@earendil-works/pi-env": "1.8.0",
     "@earendil-works/pi-mcp": "1.8.0",
-    "@earendil-works/pi-tui": "1.8.0"
+    "@earendil-works/pi-tui": "1.8.0",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
