@@ -7,6 +7,7 @@ init = [
   "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git gh",
   "curl -fsSL https://tailscale.com/install.sh | sh",
   "git clone --depth 1 --branch main https://github.com/jonlong/bort.git /root/bort",
+  "install -m 0755 /root/bort/machines/worker-gh /usr/local/bin/gh",
   "[ ! -x /root/bort/setup.sh ] || /root/bort/setup.sh --worker",
 ]
 # Startup runs on every boot; enrollment state persists across restarts.
@@ -14,6 +15,17 @@ entrypoint = ["/bin/sh", "-c"]
 cmd = ['''
 set -e
 mkdir -p /var/lib/tailscale /run/tailscale
+install -d -m 0700 /run/bort-worker
+rm -f /run/bort-worker/gh-token /run/bort-worker/gh-token.*
+case "${GH_TOKEN-}" in
+  SMOL_PLACEHOLDER_*) ;;
+  *) echo 'worker startup: GH_TOKEN credential placeholder is missing or invalid' >&2; exit 1 ;;
+esac
+gh_token_tmp="/run/bort-worker/gh-token.$$"
+(umask 077 && printf '%s\n' "$GH_TOKEN" > "$gh_token_tmp")
+chmod 0600 "$gh_token_tmp"
+mv -f "$gh_token_tmp" /run/bort-worker/gh-token
+unset gh_token_tmp GH_TOKEN
 trap 'rm -f /run/ts-authkey' EXIT
 trap 'exit 1' HUP INT TERM
 (unset TS_AUTHKEY; exec tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock) &
