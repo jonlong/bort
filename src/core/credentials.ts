@@ -10,8 +10,9 @@ import type {
 type AuthFileData = Record<string, Credential>;
 
 /**
- * File-backed CredentialStore with serialized read-modify-write per provider
- * (and serialized file writes) so concurrent OAuth refreshes cannot race.
+ * File-backed CredentialStore keyed by provider ID. Read-modify-write is serialized within this
+ * process so concurrent OAuth refreshes cannot race; each write replaces only its provider's entry.
+ * There is no cross-process lock (Pi uses one): only the daemon refreshes, and logins write once.
  */
 export class FileCredentialStore implements CredentialStore {
   readonly #filePath: string;
@@ -40,10 +41,12 @@ export class FileCredentialStore implements CredentialStore {
     _options?: AuthOperationOptions,
   ): Promise<Credential | undefined> {
     return this.#serialize(async () => {
-      const data = await this.#readAll();
-      const current = data[providerId];
+      const current = (await this.#readAll())[providerId];
       const next = await fn(current);
       if (next !== undefined) {
+        // `fn` may wait on the network (an OAuth refresh). Re-read so another process's write
+        // for a different provider, such as `bort login` beside a running daemon, survives.
+        const data = await this.#readAll();
         data[providerId] = next;
         await this.#writeAll(data);
         return next;

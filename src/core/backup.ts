@@ -20,7 +20,12 @@ import { backup, DatabaseSync } from "node:sqlite";
 import type { BortConfig } from "./config.js";
 
 const FORMAT_VERSION = 1;
-const ALLOWED_FILES = new Set(["manifest.json", "bort.sqlite", "auth.json"]);
+// Optional state carried when present: credentials and the installation's stable device ID.
+const OPTIONAL_FILES: Readonly<Record<string, (config: BortConfig) => string>> = {
+  "auth.json": config => config.authPath,
+  "device-id": config => config.deviceIdPath,
+};
+const ALLOWED_FILES = new Set<string>(["manifest.json", "bort.sqlite", ...Object.keys(OPTIONAL_FILES)]);
 
 interface BackupManifest {
   readonly formatVersion: number;
@@ -107,11 +112,13 @@ export async function runBackup(config: BortConfig): Promise<void> {
 
     const files = ["manifest.json", "bort.sqlite"];
 
-    if (await fileExists(config.authPath)) {
-      const destAuth = join(stageDir, "auth.json");
-      await copyFile(config.authPath, destAuth);
-      await chmod(destAuth, 0o600);
-      files.push("auth.json");
+    for (const [name, statePath] of Object.entries(OPTIONAL_FILES)) {
+      const source = statePath(config);
+      if (!(await fileExists(source))) continue;
+      const dest = join(stageDir, name);
+      await copyFile(source, dest);
+      await chmod(dest, 0o600);
+      files.push(name);
     }
 
     const manifest: BackupManifest = {
@@ -235,11 +242,8 @@ export async function runRestore(config: BortConfig): Promise<void> {
     verifySqliteIntegrity(extractedDb);
     await chmod(extractedDb, 0o600);
 
-    const hasAuth = entries.includes("auth.json");
-    const extractedAuth = join(extractDir, "auth.json");
-    if (hasAuth) {
-      await chmod(extractedAuth, 0o600);
-    }
+    const optional = Object.entries(OPTIONAL_FILES).filter(([name]) => entries.includes(name));
+    for (const [name] of optional) await chmod(join(extractDir, name), 0o600);
 
     // Ensure $STATE exists with 0700, clear stale WAL/SHM/sock, and atomically swap files in.
     await mkdir(config.stateDir, { recursive: true, mode: 0o700 });
@@ -250,9 +254,7 @@ export async function runRestore(config: BortConfig): Promise<void> {
     await unlinkIfExists(config.sockPath);
 
     await rename(extractedDb, config.dbPath);
-    if (hasAuth) {
-      await rename(extractedAuth, config.authPath);
-    }
+    for (const [name, statePath] of optional) await rename(join(extractDir, name), statePath(config));
 
     console.error(`Restored bort state into ${config.stateDir}`);
   } finally {

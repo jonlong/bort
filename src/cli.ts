@@ -9,13 +9,13 @@ import {
   restartDaemon,
   stopDaemon,
 } from "./core/daemon.js";
-import { runLogin } from "./core/login.js";
 import { runServe } from "./core/serve.js";
 import { createDefaults } from "./core/defaults/index.js";
 import { createModelDefaults, defaultsEnvironmentHelp } from "./core/defaults/models.js";
 import {
   createCapabilities, loadCapabilitiesConfig, capabilityCli, capabilitiesEnvironmentHelp,
 } from "./extensions/bort-capabilities/index.js";
+import { runLoginPrompt } from "./core/ui/login-prompt.js";
 import { runPlainUI } from "./core/ui/plain.js";
 import { runTui } from "./core/ui/tui.js";
 
@@ -26,7 +26,7 @@ Commands:
   (default)  Attach to the coordinator (auto-starts bort serve if needed)
   chat       Attach to the coordinator (--plain for plain text, --no-spawn to skip auto-start)
 ${Object.values(capabilityCli).map(command => `  ${command.usage}`).join("\n")}
-  login      Sign in to GitHub Copilot (device code flow)
+  login      Sign in to a model provider: login <provider> (or /login in chat)
   serve      Run the durable coordinator daemon in the foreground
   status     Show daemon status (PID, socket, log path)
   stop       Stop the background coordinator daemon
@@ -52,7 +52,7 @@ async function runChat(config: ReturnType<typeof loadConfig>, args: string[], co
   if (usePlain) {
     await runPlainUI(client);
   } else {
-    await runTui(client);
+    await runTui(client, { accounts: createModelDefaults(config).accounts });
   }
 }
 
@@ -83,8 +83,7 @@ async function main(): Promise<void> {
       await runChat(config, rest);
       break;
     case "login": {
-      const { models, model, loginMethod } = createModelDefaults(config.authPath);
-      await runLogin(config, models, model.provider, loginMethod);
+      await runLoginPrompt(createModelDefaults(config).accounts, rest[0]);
       break;
     }
     case "serve": {

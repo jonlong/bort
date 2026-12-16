@@ -1,11 +1,13 @@
 import { createInterface } from "node:readline/promises";
-import type { AuthEvent, AuthInteraction, AuthPrompt, AuthType } from "@earendil-works/pi-ai";
-import type { Models } from "@earendil-works/pi-ai/models";
-import type { BortConfig } from "./config.js";
-import { ensureDirs } from "./config.js";
+import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
+import { findProvider, type Accounts } from "../accounts.js";
 
-export async function runLogin(config: BortConfig, models: Models, providerId: string, method: AuthType): Promise<void> {
-  await ensureDirs(config);
+/** `bort login <provider>`: the line-based sign-in, like Pi's `pi auth login <provider>`. */
+export async function runLoginPrompt(accounts: Accounts, providerRef: string | undefined): Promise<void> {
+  const list = accounts.providers.map(p => `  ${p.id.padEnd(16)} ${p.name}`).join("\n");
+  if (!providerRef) throw new Error(`Usage: bort login <provider>\nProviders:\n${list}`);
+  const provider = findProvider(accounts.providers, providerRef);
+  if (!provider) throw new Error(`Unknown provider "${providerRef}". Providers:\n${list}`);
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ac = new AbortController();
@@ -58,9 +60,9 @@ export async function runLogin(config: BortConfig, models: Models, providerId: s
   };
 
   try {
-    console.log(`Logging in to ${providerId} (credentials -> ${config.authPath})...`);
-    await models.login(providerId, method, interaction, { agentName: "bort" });
-    console.log("Login successful.");
+    console.log(`Logging in to ${provider.name} [${provider.id}]...`);
+    await accounts.login(provider.id, interaction);
+    console.log(`Logged in to ${provider.name}. Pick a model in bort with /model.`);
   } finally {
     process.off("SIGINT", onSigInt);
     rl.close();

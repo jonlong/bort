@@ -6,6 +6,7 @@ export interface BortConfig {
   readonly workDir: string;
   readonly dbPath: string;
   readonly authPath: string;
+  readonly deviceIdPath: string;
   readonly sockPath: string;
   readonly pidPath: string;
   readonly logPath: string;
@@ -21,6 +22,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BortConfig {
     workDir,
     dbPath: join(stateDir, "bort.sqlite"),
     authPath: join(stateDir, "auth.json"),
+    deviceIdPath: join(stateDir, "device-id"),
     sockPath: join(stateDir, "bort.sock"),
     pidPath: join(stateDir, "bort.pid"),
     logPath: join(stateDir, "bort.log"),

@@ -24,14 +24,12 @@ import {
   type Component,
   Container,
   Editor,
-  type EditorTheme,
   type Focusable,
   fuzzyFilter,
   HStack,
   Input,
   Loader,
   Markdown,
-  type MarkdownTheme,
   matchesKey,
   ProcessTerminal,
   type ProgramStatus,
@@ -46,78 +44,11 @@ import {
   visibleWidth,
   VStack,
 } from "@earendil-works/pi-tui";
+import type { Accounts } from "../accounts.js";
 import type { BortClient } from "../client.js";
 import type { ModelInfo } from "../protocol.js";
-
-// Cinder Peak palette (24-bit ANSI helpers)
-const fg = (hex: string) => {
-  const n = Number.parseInt(hex.slice(1), 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  return (s: string) => `\x1b[38;2;${r};${g};${b}m${s}\x1b[39m`;
-};
-
-const bg = (hex: string) => {
-  const n = Number.parseInt(hex.slice(1), 16);
-  const r = (n >> 16) & 255;
-  const g = (n >> 8) & 255;
-  const b = n & 255;
-  return (s: string) => `\x1b[48;2;${r};${g};${b}m${s}\x1b[49m`;
-};
-
-const bold = (s: string) => `\x1b[1m${s}\x1b[22m`;
-const italic = (s: string) => `\x1b[3m${s}\x1b[23m`;
-const strike = (s: string) => `\x1b[9m${s}\x1b[29m`;
-const underline = (s: string) => `\x1b[4m${s}\x1b[24m`;
-
-const palette = {
-  text: fg("#DDCCC6"),
-  bright: fg("#F2E7E3"),
-  muted: fg("#C0B0AB"),
-  dim: fg("#6D5A58"),
-  ember: fg("#FF6B4A"),
-  red: fg("#F25C4A"),
-  green: fg("#97AD72"),
-  yellow: fg("#F0A04F"),
-  blue: fg("#9188C4"),
-  cyan: fg("#8FB2A8"),
-  userBg: bg("#2E1C1E"),
-  thinkingBg: bg("#1E1A22"),
-  toolPendingBg: bg("#231A1B"),
-  toolSuccessBg: bg("#20261D"),
-  toolErrorBg: bg("#301A19"),
-  noticeBg: bg("#241F22"),
-  inboxBg: bg("#261E1B"),
-};
-
-const markdownTheme: MarkdownTheme = {
-  heading: (s) => bold(palette.yellow(s)),
-  link: (s) => underline(palette.cyan(s)),
-  linkUrl: (s) => palette.muted(s),
-  code: (s) => palette.cyan(s),
-  codeBlock: (s) => palette.green(s),
-  codeBlockBorder: (s) => palette.dim(s),
-  quote: (s) => italic(palette.muted(s)),
-  quoteBorder: (s) => palette.dim(s),
-  hr: (s) => palette.dim(s),
-  listBullet: (s) => palette.muted(s),
-  bold,
-  italic,
-  strikethrough: strike,
-  underline,
-};
-
-const editorTheme: EditorTheme = {
-  borderColor: (s) => palette.ember(s),
-  selectList: {
-    selectedPrefix: (s) => palette.ember(s),
-    selectedText: (s) => bold(palette.bright(s)),
-    description: (s) => palette.muted(s),
-    scrollInfo: (s) => palette.dim(s),
-    noMatch: (s) => palette.dim(s),
-  },
-};
+import { bold, editorTheme, italic, markdownTheme, palette } from "./theme.js";
+import { createLoginCommands } from "./tui-login.js";
 
 const DEFAULT_THINKING_LEVELS: readonly ModelThinkingLevel[] = [
   "off",
@@ -789,7 +720,12 @@ class ThinkingPickerOverlay implements Component, Focusable {
  * Knows nothing about sockets or Pi Durable wire deltas—purely renders
  * TranscriptView and forwards user actions to BortClient.
  */
-export async function runTui(client: BortClient): Promise<void> {
+export type TuiOptions = {
+  /** Enables /login and /logout, which sign in on this machine as `bort login` does. */
+  readonly accounts?: Accounts;
+};
+
+export async function runTui(client: BortClient, options: TuiOptions = {}): Promise<void> {
   const terminal = new ProcessTerminal();
   const tui = new TuiAltScreen(terminal, undefined, undefined, { mouse: true, wheelScrollLines: "auto" });
 
@@ -812,7 +748,13 @@ export async function runTui(client: BortClient): Promise<void> {
 
   const inboxContainer = new Container();
   const editor = new Editor(tui, editorTheme, { paddingX: 1 });
-  const commands = [...SLASH_COMMANDS, ...client.getCommands().filter(command => !SLASH_COMMANDS.some(core => core.name === command.name))];
+  const login = options.accounts && createLoginCommands({
+    tui,
+    hasModel: () => getAgent(client.getTranscript())?.model !== undefined,
+    setModel: model => client.configure({ model }),
+  }, options.accounts);
+  const builtins = [...SLASH_COMMANDS, ...(login?.commands ?? [])];
+  const commands = [...builtins, ...client.getCommands().filter(command => !builtins.some(core => core.name === command.name))];
   editor.setAutocompleteProvider(new CombinedAutocompleteProvider(commands, process.cwd(), null));
 
   const footerCwd = new Text("", 1, 0);
@@ -942,9 +884,10 @@ export async function runTui(client: BortClient): Promise<void> {
     // Last run failure
     if (live?.runFailure) {
       const detail = live.runFailure.detail ? `: ${live.runFailure.detail}` : "";
+      const next = live.runFailure.reason === "no_model" ? "/login or /model, then /continue" : "/continue to resume";
       transcript.addChild(
         new Text(
-          palette.red(`[run failed: ${live.runFailure.reason}${detail} — /continue to resume]`),
+          palette.red(`[run failed: ${live.runFailure.reason}${detail} — ${next}]`),
           1,
           0,
         ),
@@ -1124,6 +1067,13 @@ export async function runTui(client: BortClient): Promise<void> {
       const model = { provider, modelId: slash === -1 ? arg : arg.slice(slash + 1) };
       await client.configure({ model });
       setStatus(`model → ${model.provider}/${model.modelId}`, "info");
+      syncView(client.getTranscript());
+      return true;
+    }
+
+    if (login?.handles(cmd)) {
+      const status = await login.run(cmd, arg);
+      if (status) setStatus(status.message, status.kind);
       syncView(client.getTranscript());
       return true;
     }
