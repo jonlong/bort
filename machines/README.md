@@ -11,9 +11,13 @@ bort owns these VM definitions and guest boot behavior. Hosts own service manage
 
 ## Coordinator and worker
 
-The host supplies `TS_AUTHKEY`, `GH_TOKEN`, and `GITHUB_BASIC_AUTH` through native `machine create --secret-file NAME=/absolute/path` references. Secret paths and token refresh stay host-owned. GitHub credentials use smolvm's network substitution; the GitHub App private key does not enter the guest.
+The host supplies `TS_AUTHKEY`, `GH_TOKEN`, and `GITHUB_BASIC_AUTH` through native `machine create --secret-file NAME=/absolute/path` references. Secret paths and token refresh stay host-owned. GitHub credentials use smolvm's network substitution; the GitHub App private key and installation token do not enter the guest.
 
 `TS_AUTHKEY` is an explicit exception to credential substitution: Tailscale requires the enrollment key in the guest. Use single-use, short-lived, narrowly tagged keys (bounded by restrictive tailnet grants). Startup keeps the temporary key file owner-only, cleans it on enrollment failure, and prevents `tailscaled` from inheriting the key variable. Guest root can still read it during enrollment. GitHub credentials use the host proxy instead.
+
+Smolvm supplies credential placeholders to its own `start`, `exec`, `run`, `shell`, and SSH execution environments, but an in-guest Tailscale SSH session is not one of those paths. On `bort-worker`, startup therefore copies only the validated `GH_TOKEN` placeholder to a root-only file under `/run`; `/usr/local/bin/gh` restores it when an SSH command has no `GH_TOKEN`, then executes the packaged `/usr/bin/gh`. An explicitly supplied `GH_TOKEN` wins. The runtime file is non-persistent and contains no real credential. `GITHUB_BASIC_AUTH` remains limited to smolvm's separate `github.com` Git proxy path and is not exposed by the wrapper.
+
+The GitHub credential is an App installation token. Repository-scoped operations allowed by the installation, including `gh pr create -R jonlong/<repo>` and `gh issue create -R jonlong/<repo>`, are supported. User-oriented operations such as `gh repo list` or direct `GET /user` calls are not: GitHub returns `403` for installation tokens, which does not indicate a worker authentication failure.
 
 First provisioning clones and builds current bort main inside the VM (so npm dependencies only run in the sandbox). Restarting an existing machine does not fetch or upgrade bort because native `init` runs once; `tailscaled` reuses `/var/lib/tailscale/tailscaled.state` and skips `tailscale up` so a consumed single-use auth key is never reused. `block_private = true` keeps both guests off the host's LAN and private addresses. Changed create-time definitions require explicit recreation; protect coordinator state before replacing its VM.
 
@@ -68,4 +72,4 @@ Disk contents and Tailscale identity persist. Keep durable files under `/root` o
 
 Uses smolvm's native [persistent development machine pattern](https://github.com/smol-machines/smolvm/tree/main/docs/dev-env) and [Smolfile](https://github.com/smol-machines/smolvm/blob/main/docs/smolfile.md).
 
-Shell syntax, TOML parsing, and simulated creation/failure checks passed away from the Mac. Those checks do not boot a VM. Actual arm64 first-start provisioning and stop/start persistence still need verification on a Mac.
+Shell syntax and TOML parsing can be checked without booting a VM. Actual first-start provisioning, Tailscale SSH behavior, and stop/start persistence require worker recreation and live verification.
