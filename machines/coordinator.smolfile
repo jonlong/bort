@@ -3,18 +3,73 @@ image = "debian:stable-slim"
 net = true
 cpus = 4
 memory = 4096
+stop_timeout = 45
+env = ["BORT_SERVICE_CONTROLLER=/usr/local/sbin/bort-service"]
 init = [
-  "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git gh",
+  "apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git gh supervisor",
   "curl -fsSL https://tailscale.com/install.sh | sh",
   "curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball",
   "git clone --depth 1 --branch main https://github.com/jonlong/bort.git /root/bort",
   "[ ! -x /root/bort/setup.sh ] || /root/bort/setup.sh",
+  '''
+set -e
+mkdir -p /etc/supervisor /var/lib/bort
+chmod 700 /var/lib/bort
+cat > /etc/supervisor/bort.conf <<'CONFIG'
+[unix_http_server]
+file=/run/bort-supervisor.sock
+chmod=0700
+[supervisord]
+nodaemon=true
+umask=0077
+logfile=/var/lib/bort/supervisor.log
+pidfile=/run/bort-supervisor.pid
+[rpcinterface:supervisor]
+supervisor.rpcinterface_factory=supervisor.rpcinterface:make_main_rpcinterface
+[supervisorctl]
+serverurl=unix:///run/bort-supervisor.sock
+[program:rex]
+command=/usr/local/bin/rex server run --state-dir /var/lib/rex --tailscaled-socket /run/tailscale/tailscaled.sock --tailnet-allow-identified --extra-listen tailnet-serve:///run/rex/serve.sock
+priority=10
+autostart=true
+autorestart=true
+stopasgroup=true
+killasgroup=true
+stdout_logfile=/var/lib/rex/server.log
+stderr_logfile=/var/lib/rex/server-error.log
+[program:bort]
+command=/usr/local/bin/bort serve
+priority=20
+autostart=true
+autorestart=true
+stopwaitsecs=30
+stdout_logfile=/var/lib/bort/bort.log
+redirect_stderr=true
+CONFIG
+cat > /usr/local/sbin/bort-service <<'CONTROL'
+#!/bin/sh
+set -e
+case "${1:-}" in
+  start)
+    supervisorctl -c /etc/supervisor/bort.conf start bort ||
+      supervisorctl -c /etc/supervisor/bort.conf status bort | grep -q '^bort .*RUNNING'
+    ;;
+  stop)
+    supervisorctl -c /etc/supervisor/bort.conf stop bort ||
+      supervisorctl -c /etc/supervisor/bort.conf status bort | grep -q '^bort .*STOPPED'
+    ;;
+  restart) exec supervisorctl -c /etc/supervisor/bort.conf restart bort ;;
+  *) echo 'Usage: bort-service start|stop|restart' >&2; exit 2 ;;
+esac
+CONTROL
+chmod 755 /usr/local/sbin/bort-service
+''',
 ]
 # Startup runs on every boot; enrollment state persists across restarts.
 entrypoint = ["/bin/sh", "-c"]
 cmd = ['''
 set -e
-mkdir -p /var/lib/tailscale /run/tailscale /run/rex
+mkdir -p /var/lib/tailscale /run/tailscale /run/rex /var/lib/rex
 trap 'rm -f /run/ts-authkey' EXIT
 trap 'exit 1' HUP INT TERM
 (unset TS_AUTHKEY; exec tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/run/tailscale/tailscaled.sock) &
@@ -28,7 +83,7 @@ unset TS_AUTHKEY
 rm -f /run/ts-authkey
 trap - EXIT HUP INT TERM
 tailscale serve --bg --https=443 unix:/run/rex/serve.sock
-exec /usr/local/bin/rex server run --state-dir /var/lib/rex --tailscaled-socket /run/tailscale/tailscaled.sock --tailnet-allow-identified --extra-listen tailnet-serve:///run/rex/serve.sock
+exec /usr/bin/supervisord -n -c /etc/supervisor/bort.conf
 ''']
 
 [network]

@@ -5,6 +5,7 @@ import { createRegistry, Harness, type AgentChange, type Extension, type Harness
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createConnections } from "./connections.js";
+import { isSocketLive } from "./daemon.js";
 import type { BortConfig } from "./config.js";
 import { ensureDirs } from "./config.js";
 import { createExtensionCheck, type ExtensionInstallation } from "./extension.js";
@@ -39,6 +40,11 @@ export type RuntimeOptions = {
 /** Runtime infrastructure receives agent choices; it does not choose the provider, tools, or tuning. */
 export async function runServe(config: BortConfig, runtime: RuntimeOptions, installation?: ExtensionInstallation): Promise<void> {
   await ensureDirs(config);
+  // One daemon per state directory, however it was started: a second would resume the same
+  // durable work beside the first and then take over its socket. A crashed daemon's socket does not answer.
+  if (await isSocketLive(config.sockPath)) {
+    throw new Error(`bort serve is already running for ${config.stateDir} (${config.sockPath}); use bort restart`);
+  }
   const context = BACKGROUND_CONTEXT;
   const { models } = runtime;
   const registry = createRegistry();
