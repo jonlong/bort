@@ -39,7 +39,6 @@ stdout_logfile=/var/lib/rex/server.log
 stderr_logfile=/var/lib/rex/server-error.log
 [program:bort]
 command=/usr/local/bin/bort serve
-environment=BORT_SERVICE_CHILD="1"
 priority=20
 autostart=true
 autorestart=true

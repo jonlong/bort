@@ -139,14 +139,6 @@ The merged Rex/task-follow-up build `33782d6` (PR #14, including PR #12) was dep
 
 All isolated review daemons, copied review credentials/state, saved review views, and their exact worker workspaces were cleaned up after the user finished reviewing. Process identity and socket ownership were checked before signaling; reused historical PIDs were not signaled. The user's Pi session was preserved. No worker reset was needed.
 
-## Coordinator service lifetime
-
-The coordinator machine definition now proposes native Supervisor ownership of Rex and `bort serve`: both start at boot without clients and recover on process exit. This closes the earlier on-demand-only startup gap; running `bort` auto-started a standalone daemon, but nothing started it at VM boot or recovered it independently of a client.
-
-Lifecycle infrastructure accepts an optional `BORT_SERVICE_CONTROLLER` executable with `start`, `stop`, and `restart` actions. The coordinator machine supplies the Supervisor adapter and child marker; core does not know Supervisor configuration, task policy, or Rex internals. Managed clients delegate to the same supervisor instead of launching a second daemon, and the CLI refuses direct `serve` outside that managed child. Standalone installs retain their existing behavior. This is lifecycle coordination for supported entry points, not a security barrier against root intentionally bypassing the controller.
-
-A worker-side real-process check uses the machine's actual supervisor configuration/controller with isolated paths and a harmless Rex stand-in. It verifies boot without clients, daemon-crash recovery, stop/restart, concurrent managed-client startup, rejection of unmanaged `serve`, and service shutdown/start with preserved storage. Actual VM reboot/recreation remains a separate acceptance check; no production restart or recreation is implied by merging the source.
-
 ## Change map
 
 A Pi Durable upgrade directs investigation to the core's runtime/view/callback contracts and the capability's native task/tool implementation. Worker replacement directs investigation to capability execution/configuration and hosting/bootstrap on the other side of the machine boundary. Neither change should require teaching generic client renderers about task policy or SSH.

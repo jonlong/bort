@@ -23,9 +23,9 @@ Each Smolfile contains its own every-boot startup command; there is no shared ro
 
 The coordinator starts Supervisor as its foreground workload after network enrollment. Supervisor starts Rex and `bort serve` without requiring an attached client and restarts either if it exits. During shutdown it stops bort before Rex, allowing up to 30 seconds for the harness to close; the machine allows 45 seconds overall.
 
-`BORT_SERVICE_CONTROLLER` names the machine-owned lifecycle adapter. In this installation, `bort`, `bort stop`, and `bort restart` use that controller rather than spawning a detached daemon alongside the supervised one. Direct `bort serve` is reserved for the supervisor. Standalone installs without the controller retain on-demand startup. The controller does not change models, task behavior, or database format.
+`BORT_SERVICE_CONTROLLER` names the machine-owned lifecycle adapter. In this installation, `bort`, `bort stop`, and `bort restart` use that controller rather than spawning a detached daemon alongside the supervised one. A second `bort serve` for the same state directory refuses to start while one is answering. Standalone installs without the controller retain on-demand startup. The controller does not change models, task behavior, or database format.
 
-Daemon output remains in `/var/lib/bort/bort.log`; supervisor diagnostics are in `/var/lib/bort/supervisor.log`. Existing VMs do not acquire this behavior merely by pulling the repo: the definition and its first-start provisioning must be applied through a state-preserving recreation. Never start supervision beside an existing standalone daemon; stop the old daemon first.
+Daemon output remains in `/var/lib/bort/bort.log`; supervisor diagnostics are in `/var/lib/bort/supervisor.log`. Existing VMs do not acquire this behavior merely by pulling the repo: the definition and its first-start provisioning must be applied through a state-preserving recreation. See [0011](../docs/architecture/0011-supervised-coordinator.md).
 
 ## Laptop
 
