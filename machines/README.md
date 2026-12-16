@@ -72,4 +72,4 @@ Disk contents and Tailscale identity persist. Keep durable files under `/root` o
 
 Uses smolvm's native [persistent development machine pattern](https://github.com/smol-machines/smolvm/tree/main/docs/dev-env) and [Smolfile](https://github.com/smol-machines/smolvm/blob/main/docs/smolfile.md).
 
-Run `./machines/tests/worker-gh.sh` to parse the worker Smolfile, check startup shell syntax and credential host boundaries, and exercise the `gh` wrapper with a fake `/usr/bin/gh`. These checks do not boot a VM. Actual arm64 first-start provisioning and stop/start persistence still need verification on a Mac.
+Shell syntax and TOML parsing can be checked without booting a VM. Actual first-start provisioning, Tailscale SSH behavior, and stop/start persistence require worker recreation and live verification.
