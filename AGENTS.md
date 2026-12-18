@@ -1,5 +1,7 @@
 # Working on bort
 
+At the start of work in this repository, read `ARCHITECTURE.md` before forming a plan or changing code. Return to it when deciding responsibilities, boundaries, file structure, or whether to introduce new machinery. Treat it as active design guidance throughout the work.
+
 ## Intent
 
 bort is a personal agent system built to accommodate change. Evolving its behavior, replacing dependencies, and moving infrastructure are expected uses of the architecture, not exceptional disruptions. We are establishing foundations that make this evolution manageable without the system becoming mysterious.
