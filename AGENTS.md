@@ -56,6 +56,12 @@ The codebase is also an input to future contributors. Workarounds and obsolete p
 
 Do not hide necessary complexity. Give it an identifiable home and a reason to exist.
 
+## Document what the system cannot say for itself
+
+Documentation should preserve information that cannot be safely derived from the code, structure, types, configuration, or tests. Let the implementation express what exists and how it works. Use documentation for why it exists, non-obvious policy, external contracts, hazards, and operational knowledge.
+
+Do not duplicate a fact in prose when the system already expresses it clearly.
+
 ## Ground new work in the existing system
 
 Derive available context before asking the maintainer to reconstruct it. Read the relevant implementation and architecture records in `docs/architecture/`, including their reasons, rejected approaches, and deliberate deferrals. Distinguish recorded intent from your own inference.

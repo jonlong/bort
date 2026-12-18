@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+  start)
+    supervisorctl -c /etc/supervisor/bort.conf start bort ||
+      supervisorctl -c /etc/supervisor/bort.conf status bort | grep -q '^bort .*RUNNING'
+    ;;
+  stop)
+    supervisorctl -c /etc/supervisor/bort.conf stop bort ||
+      supervisorctl -c /etc/supervisor/bort.conf status bort | grep -q '^bort .*STOPPED'
+    ;;
+  restart)
+    exec supervisorctl -c /etc/supervisor/bort.conf restart bort
+    ;;
+  *)
+    echo "Usage: bort-service start|stop|restart" >&2
+    exit 2
+    ;;
+esac
