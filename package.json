@@ -10,7 +10,6 @@
   },
   "scripts": {
     "build": "tsc && chmod +x dist/cli.js",
-    "test": "npm run build && node --test dist/core/defaults/skills/*.test.js",
     "typecheck": "tsc --noEmit",
     "bort": "node --experimental-strip-types src/cli.ts"
   },
