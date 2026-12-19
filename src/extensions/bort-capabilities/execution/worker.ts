@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
@@ -55,10 +56,29 @@ async function writeKnownHosts(worker: AuthenticatedWorker & { hostKeys: string[
   await rename(temporary, worker.knownHostsFile);
 }
 
-export async function authenticateWorker(options: { host: string; knownHostsFile: string }): Promise<AuthenticatedWorker> {
+export async function updateWorkerInstallation(
+  options: { host: string; knownHostsFile: string }, sourceCommit: string, script: string,
+): Promise<void> {
+  if (!/^[0-9a-f]{40}$/.test(sourceCommit)) throw new Error("Worker update requires a full 40-character commit");
   const worker = await resolveAuthenticatedWorker(options);
   await writeKnownHosts(worker);
-  return worker;
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn("ssh", [
+      "-o", "BatchMode=yes",
+      "-o", "StrictHostKeyChecking=yes",
+      "-o", `UserKnownHostsFile=${worker.knownHostsFile}`,
+      "-o", `HostKeyAlias=${worker.hostKeyAlias}`,
+      `root@${worker.host}`,
+      "bash", "-s", "--", sourceCommit,
+    ], { stdio: ["pipe", "inherit", "inherit"] });
+    child.once("error", reject);
+    child.once("close", code => code === 0
+      ? resolve()
+      : reject(new Error(`Worker update failed with SSH exit code ${code ?? "unknown"}`)));
+    const input = createReadStream(script);
+    input.once("error", reject);
+    input.pipe(child.stdin);
+  });
 }
 
 /** Coordinator-side adapter only. Provisioning the execution host is not its responsibility. */
