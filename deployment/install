@@ -29,7 +29,7 @@ done
 [[ $source_commit =~ ^[0-9a-f]{40}$ ]] || usage
 
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-actual_commit=$(git -C "$source_dir" rev-parse --verify HEAD^{commit})
+actual_commit=$(git -C "$source_dir" rev-parse --verify 'HEAD^{commit}')
 if [[ $actual_commit != "$source_commit" ]]; then
   echo "Source commit mismatch: expected $source_commit, checkout is $actual_commit" >&2
   exit 1

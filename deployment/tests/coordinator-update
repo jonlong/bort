@@ -112,6 +112,9 @@ grep -q "\"sourceCommit\":\"$successful_commit\"" "$root/var/lib/bort-install/re
 [[ $(wc -l < "$supervisor_log") -eq 2 ]]
 grep -q 'restart bort$' "$supervisor_log"
 grep -q 'status bort$' "$supervisor_log"
-! grep -q rex "$supervisor_log"
+if grep -q rex "$supervisor_log"; then
+  echo "update restarted rex" >&2
+  exit 1
+fi
 
 echo "coordinator update harness passed"
