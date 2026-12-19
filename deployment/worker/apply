@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "Usage: deployment/worker/apply <40-hex-sha>" >&2
+  exit 2
+}
+
+[[ $# -eq 1 && $1 =~ ^[0-9a-f]{40}$ ]] || usage
+source_commit=$1
+root=${BORT_DEPLOY_ROOT:-}
+if [[ -z $root && $(id -u) -ne 0 ]]; then
+  echo "Worker update must run as root" >&2
+  exit 1
+fi
+
+opt_dir=$root/opt/bort
+source_dir=$opt_dir/source
+install_dir=$root/var/lib/bort-install
+current_link=$opt_dir/current
+release_dir=$opt_dir/releases/$source_commit
+
+[[ -r $install_dir/role && $(cat "$install_dir/role") == worker ]] || {
+  echo "Worker installation role is missing or invalid" >&2
+  exit 1
+}
+[[ -d $source_dir/.git ]] || { echo "Worker source checkout is missing: $source_dir" >&2; exit 1; }
+
+git -C "$source_dir" fetch -q --depth 1 origin "$source_commit"
+fetched=$(git -C "$source_dir" rev-parse --verify 'FETCH_HEAD^{commit}')
+[[ $fetched == "$source_commit" ]] || {
+  echo "Fetched worker commit $fetched, expected $source_commit" >&2
+  exit 1
+}
+
+current_target=""
+if [[ -L $current_link ]]; then
+  current_target=$(readlink -f "$current_link" 2>/dev/null || true)
+fi
+if [[ $current_target != "$release_dir" ]]; then
+  rm -rf "$release_dir"
+  install -d -m 0755 "$opt_dir/releases"
+  origin=$(git -C "$source_dir" remote get-url origin)
+  git init -q -b main "$release_dir"
+  git -C "$release_dir" remote add origin "$origin"
+  git -C "$release_dir" fetch -q --depth 1 origin "$source_commit"
+  git -C "$release_dir" checkout -q --detach FETCH_HEAD
+fi
+actual=$(git -C "$release_dir" rev-parse --verify 'HEAD^{commit}')
+[[ $actual == "$source_commit" ]] || { echo "Worker release checkout mismatch" >&2; exit 1; }
+[[ -z $(git -C "$release_dir" status --porcelain --untracked-files=all) ]] || {
+  echo "Worker release checkout is not clean" >&2
+  exit 1
+}
+[[ -x $release_dir/deployment/worker/gh ]] || {
+  echo "Worker release is missing deployment/worker/gh" >&2
+  exit 1
+}
+
+old_target=$current_target
+if [[ -z $old_target ]]; then
+  old_target=$source_dir
+fi
+[[ -x $old_target/deployment/worker/gh ]] || {
+  echo "Cannot identify the active worker installation" >&2
+  exit 1
+}
+
+link_atomically() {
+  local target=$1 link=$2 tmp
+  tmp=$link.update.$$
+  rm -f "$tmp"
+  ln -s "$target" "$tmp"
+  mv -Tf "$tmp" "$link"
+}
+
+install -d -m 0755 "$opt_dir"
+if [[ ! -L $current_link ]]; then
+  link_atomically "$old_target" "$current_link"
+fi
+link_atomically "$current_link/deployment/worker/gh" "$root/usr/local/bin/gh"
+
+installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+receipt_tmp=$(mktemp "$install_dir/.receipt.XXXXXX")
+trap 'rm -f "$receipt_tmp"' EXIT
+printf '{"role":"worker","sourceCommit":"%s","installedAt":"%s"}\n' \
+  "$source_commit" "$installed_at" > "$receipt_tmp"
+chmod 0600 "$receipt_tmp"
+
+link_atomically "$release_dir" "$current_link"
+if ! mv -f "$receipt_tmp" "$install_dir/receipt.json"; then
+  link_atomically "$old_target" "$current_link"
+  exit 1
+fi
+trap - EXIT
+cat "$install_dir/receipt.json"

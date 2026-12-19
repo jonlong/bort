@@ -100,6 +100,36 @@ Run dependency installation, `npm run typecheck`, and `npm run build` in the wor
 
 Earlier task validation results are recorded in `docs/architecture/0006-task-runtime.md`; those validation harnesses are local development artifacts.
 
+## Updating an installed Bort
+
+Only after the owner explicitly asks, the coordinator runs:
+
+```sh
+bort update
+```
+
+This resolves `origin/main` once to a full commit, prepares a clean build, updates
+`bort-worker` to that same commit over the configured authenticated Tailscale SSH
+connection, switches the coordinator release, and restarts only the Supervisor
+`bort` program. The VM identities, `/var/lib/bort`, database, auth, MCP config,
+conversations, and worker task directories stay in place. For recovery, select a
+specific retained commit with `bort update --commit <40-hex-commit>`.
+
+The command detaches its final handoff because it restarts the process that
+started it. After reconnecting, inspect the result and exact installed receipt:
+
+```sh
+bort update status
+```
+
+A failed fetch or candidate build does not change the active coordinator or its
+receipt. A coordinator apply failure attempts to restore both roles to the prior
+receipt commit. If that cross-VM rollback is interrupted, status and
+`/var/lib/bort-install/update.log` report the failure; rerunning either exact
+commit converges both roles without deleting worker workspaces. Routine updates
+require the installed Node version to match the candidate's `.nvmrc`; a Node or
+other foundational machine change still requires the existing rebuild path.
+
 ## VM bootstrap (`setup.sh`)
 
 `setup.sh` is an idempotent root bootstrap script for a fresh Debian stable-slim VM:

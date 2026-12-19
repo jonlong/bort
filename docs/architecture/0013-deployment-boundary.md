@@ -24,11 +24,13 @@ file and retains ownership of the worker's network process.
 
 ## Source policy
 
-Source selection belongs to the infrastructure host. hwat chooses current
-`bort/main` for a new installation, resolves it once to a commit, and records
-that commit. Existing installations do not update when the branch moves.
-Recovery may select a previously recorded full commit through the same
-interface.
+For a new installation, source selection belongs to the infrastructure host.
+hwat chooses current `bort/main`, resolves it once to a commit, and records that
+commit. Existing installations do not update merely because the branch moves;
+this does not imply that ordinary Bort changes require VM recreation. Recovery
+may select a previously recorded full commit through the same install
+interface. Routine in-place source selection and updates are decided separately
+in 0014.
 
 ## Change handling
 

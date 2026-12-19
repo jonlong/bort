@@ -71,3 +71,7 @@ Treat task-specified implementation details as hypotheses, not architectural aut
 The current organizing model separates the domain-agnostic harness from domain-specific capabilities; daemon and durable state from clients and renderers; and durable conversations from replaceable execution environments. Preserve the responsibilities those boundaries protect. If a new need challenges a boundary, make that an explicit decision rather than eroding it incidentally.
 
 Build a small useful slice through the intended structure. Judge it both by what it enables now and by what it does to our ability to evolve the system. A successful change should not only work: it should leave the next change easier to locate, reason about, and carry out.
+
+## Owner-authorized self-update
+
+Only when the owner explicitly asks the coordinator to update Bort, run `bort update` in the coordinator's local environment. Use `bort update --commit <40-hex-commit>` only when the owner requests a specific recovery commit, and use `bort update status` after reconnecting. Do not delegate this command to a task or run it from the worker: task execution authority does not include coordinator deployment authority.

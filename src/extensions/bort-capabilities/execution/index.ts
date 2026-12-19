@@ -4,6 +4,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Placement, placeOnWorker, type EnvironmentTarget } from "./placement.js";
 import { createWorkerExecution, type WorkerExecution } from "./worker.js";
 
+export { updateWorkerInstallation } from "./worker.js";
 export { placeOnWorker };
 export type WorkspaceBinding = typeof placeOnWorker;
 

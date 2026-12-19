@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+Usage:
+  bort-update start [--commit <40-hex-sha>]
+  bort-update status
+EOF
+  exit 2
+}
+
+root=${BORT_DEPLOY_ROOT:-}
+if [[ -z $root && $(id -u) -ne 0 ]]; then
+  echo "bort update must run as root on the coordinator" >&2
+  exit 1
+fi
+
+opt_dir=$root/opt/bort
+source_dir=$opt_dir/source
+install_dir=$root/var/lib/bort-install
+state_dir=$root/var/lib/bort
+current_link=$opt_dir/current
+status_file=$install_dir/update-status.json
+log_file=$install_dir/update.log
+lock_dir=$install_dir/update.lock
+self=$(readlink -f "${BASH_SOURCE[0]}")
+cleanup_candidate=""
+cleanup_commit=""
+cleanup_completed=0
+
+write_status() {
+  local phase=$1 commit=${2:-} result=${3:-}
+  local updated_at tmp
+  updated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  tmp=$(mktemp "$install_dir/.update-status.XXXXXX")
+  printf '{"phase":"%s","sourceCommit":%s,"result":%s,"updatedAt":"%s"}\n' \
+    "$phase" \
+    "$([[ -n $commit ]] && printf '"%s"' "$commit" || printf 'null')" \
+    "$([[ -n $result ]] && printf '"%s"' "$result" || printf 'null')" \
+    "$updated_at" > "$tmp"
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$status_file"
+}
+
+link_atomically() {
+  local target=$1 link=$2 tmp
+  tmp=$link.update.$$
+  rm -f "$tmp"
+  ln -s "$target" "$tmp"
+  mv -Tf "$tmp" "$link"
+}
+
+installed_commit() {
+  node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!/^[0-9a-f]{40}$/.test(r.sourceCommit)) process.exit(1); process.stdout.write(r.sourceCommit)' \
+    "$install_dir/receipt.json"
+}
+
+update_worker() {
+  local release=$1 commit=$2
+  if [[ -n $root ]]; then
+    BORT_STATE_DIR=$state_dir node "$release/dist/cli.js" _update-worker "$commit"
+  else
+    node "$release/dist/cli.js" _update-worker "$commit"
+  fi
+}
+
+run_update() {
+  local requested_commit=$1
+  local source_commit="" candidate="" release_dir="" old_target="" old_commit=""
+  local worker_changed=0
+
+  cleanup() {
+    local rc=$?
+    [[ -z $cleanup_candidate || ! -e $cleanup_candidate ]] || rm -rf "$cleanup_candidate"
+    rm -rf "$lock_dir"
+    if ((cleanup_completed == 0)); then
+      write_status failed "$cleanup_commit" "see update log"
+    fi
+    exit "$rc"
+  }
+  trap cleanup EXIT
+
+  [[ -r $install_dir/role && $(cat "$install_dir/role") == coordinator ]] || {
+    echo "Coordinator installation role is missing or invalid" >&2
+    exit 1
+  }
+  [[ -d $source_dir/.git ]] || { echo "Coordinator source checkout is missing: $source_dir" >&2; exit 1; }
+
+  write_status resolving "" ""
+  if [[ -n $requested_commit ]]; then
+    git -C "$source_dir" fetch -q --depth 1 origin "$requested_commit"
+  else
+    git -C "$source_dir" fetch -q --depth 1 origin main
+  fi
+  source_commit=$(git -C "$source_dir" rev-parse --verify 'FETCH_HEAD^{commit}')
+  cleanup_commit=$source_commit
+  [[ $source_commit =~ ^[0-9a-f]{40}$ ]] || { echo "Fetched source is not a full commit" >&2; exit 1; }
+  if [[ -n $requested_commit && $source_commit != "$requested_commit" ]]; then
+    echo "Fetched Bort commit $source_commit, expected $requested_commit" >&2
+    exit 1
+  fi
+
+  write_status preparing "$source_commit" ""
+  install -d -m 0755 "$opt_dir/candidates" "$opt_dir/releases"
+  candidate=$opt_dir/candidates/$source_commit.$$
+  cleanup_candidate=$candidate
+  rm -rf "$candidate"
+  origin=$(git -C "$source_dir" remote get-url origin)
+  git init -q -b main "$candidate"
+  git -C "$candidate" remote add origin "$origin"
+  git -C "$candidate" fetch -q --depth 1 origin "$source_commit"
+  git -C "$candidate" checkout -q --detach FETCH_HEAD
+  actual=$(git -C "$candidate" rev-parse --verify 'HEAD^{commit}')
+  [[ $actual == "$source_commit" ]] || { echo "Candidate checkout mismatch" >&2; exit 1; }
+  [[ -z $(git -C "$candidate" status --porcelain --untracked-files=all) ]] || {
+    echo "Candidate checkout is not clean" >&2
+    exit 1
+  }
+  required_node=$(tr -d '[:space:]' < "$candidate/.nvmrc")
+  actual_node=$(node --version 2>/dev/null || true)
+  if [[ $actual_node != "v$required_node" ]]; then
+    echo "Bort $source_commit requires Node v$required_node; installed version is ${actual_node:-missing}" >&2
+    echo "Runtime changes require a foundational VM rebuild" >&2
+    exit 1
+  fi
+  (
+    cd "$candidate"
+    npm ci --no-audit --no-fund
+    npm run build
+  )
+  for required in \
+    AGENTS.md \
+    dist/cli.js \
+    deployment/coordinator/run \
+    deployment/coordinator/service \
+    deployment/coordinator/supervisor.conf \
+    deployment/coordinator/update \
+    deployment/worker/gh \
+    deployment/worker/apply; do
+    [[ -e $candidate/$required ]] || { echo "Built candidate is missing $required" >&2; exit 1; }
+  done
+  [[ -x $candidate/dist/cli.js ]] || { echo "Built candidate CLI is not executable" >&2; exit 1; }
+
+  release_dir=$opt_dir/releases/$source_commit
+  current_target=""
+  if [[ -L $current_link ]]; then
+    current_target=$(readlink -f "$current_link" 2>/dev/null || true)
+  fi
+  if [[ $current_target == "$release_dir" ]]; then
+    rm -rf "$candidate"
+    candidate=""
+    cleanup_candidate=""
+  else
+    rm -rf "$release_dir"
+    mv "$candidate" "$release_dir"
+    candidate=""
+    cleanup_candidate=""
+  fi
+
+  old_target=$current_target
+  if [[ -z $old_target ]]; then
+    old_target=$source_dir
+  fi
+  [[ -x $old_target/dist/cli.js ]] || { echo "Cannot identify the active coordinator installation" >&2; exit 1; }
+  old_commit=$(installed_commit)
+
+  write_status updating-worker "$source_commit" ""
+  update_worker "$release_dir" "$source_commit"
+  worker_changed=1
+
+  write_status applying-coordinator "$source_commit" ""
+  receipt_tmp=""
+  rollback() {
+    local rollback_failed=0
+    trap - ERR
+    echo "Coordinator update failed; restoring $old_commit" >&2
+    link_atomically "$old_target" "$current_link" || rollback_failed=1
+    "$release_dir/deployment/coordinator/service" apply || rollback_failed=1
+    if ((worker_changed)); then
+      update_worker "$release_dir" "$old_commit" || rollback_failed=1
+    fi
+    [[ -z $receipt_tmp ]] || rm -f "$receipt_tmp"
+    if ((rollback_failed)); then
+      echo "Rollback was incomplete; inspect bort update status and $log_file" >&2
+    fi
+  }
+  apply_error() {
+    local rc=$?
+    rollback
+    exit "$rc"
+  }
+  trap apply_error ERR
+
+  if [[ ! -L $current_link ]]; then
+    link_atomically "$old_target" "$current_link"
+  fi
+  link_atomically "$current_link/dist/cli.js" "$root/usr/local/bin/bort"
+  link_atomically "$current_link/AGENTS.md" "$state_dir/AGENTS.md"
+  link_atomically "$current_link/deployment/coordinator/supervisor.conf" "$root/etc/supervisor/bort.conf"
+  link_atomically "$current_link/deployment/coordinator/service" "$root/usr/local/sbin/bort-service"
+  link_atomically "$current_link/deployment/coordinator/run" "$root/usr/local/bin/bort-coordinator"
+  link_atomically "$current_link/deployment/coordinator/update" "$root/usr/local/sbin/bort-update"
+
+  installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  receipt_tmp=$(mktemp "$install_dir/.receipt.XXXXXX")
+  printf '{"role":"coordinator","sourceCommit":"%s","installedAt":"%s"}\n' \
+    "$source_commit" "$installed_at" > "$receipt_tmp"
+  chmod 0600 "$receipt_tmp"
+
+  link_atomically "$release_dir" "$current_link"
+  write_status restarting "$source_commit" ""
+  if ! "$release_dir/deployment/coordinator/service" apply || \
+     ! "$release_dir/deployment/coordinator/service" status >/dev/null; then
+    trap - ERR
+    rollback
+    exit 1
+  fi
+  if ! mv -f "$receipt_tmp" "$install_dir/receipt.json"; then
+    trap - ERR
+    rollback
+    exit 1
+  fi
+  trap - ERR
+
+  cleanup_completed=1
+  write_status succeeded "$source_commit" "coordinator and worker updated"
+  cat "$install_dir/receipt.json"
+  trap - EXIT
+  rm -rf "$lock_dir"
+}
+
+case "${1:-}" in
+  start)
+    shift
+    requested=""
+    if [[ $# -gt 0 ]]; then
+      [[ $# -eq 2 && $1 == --commit && $2 =~ ^[0-9a-f]{40}$ ]] || usage
+      requested=$2
+    fi
+    install -d -m 0700 "$install_dir"
+    if ! mkdir "$lock_dir" 2>/dev/null; then
+      if [[ -r $lock_dir/pid ]] && kill -0 "$(cat "$lock_dir/pid")" 2>/dev/null; then
+        echo "A Bort update is already running" >&2
+        exit 1
+      fi
+      rm -rf "$lock_dir"
+      mkdir "$lock_dir"
+    fi
+    : > "$log_file"
+    chmod 0600 "$log_file"
+    write_status queued "$requested" ""
+    if [[ ${BORT_UPDATE_FOREGROUND:-0} == 1 ]]; then
+      printf '%s\n' "$$" > "$lock_dir/pid"
+      run_update "$requested"
+    else
+      setsid "$self" run "$requested" </dev/null >>"$log_file" 2>&1 &
+      pid=$!
+      if [[ -d $lock_dir ]]; then
+        printf '%s\n' "$pid" > "$lock_dir/pid"
+      fi
+      echo "Bort update started${requested:+ for $requested}; reconnect after restart and run: bort update status"
+    fi
+    ;;
+  run)
+    [[ $# -eq 2 && ( -z $2 || $2 =~ ^[0-9a-f]{40}$ ) ]] || usage
+    run_update "$2"
+    ;;
+  status)
+    [[ $# -eq 1 ]] || usage
+    if [[ -r $status_file ]]; then
+      cat "$status_file"
+    else
+      echo '{"phase":"never-run","sourceCommit":null,"result":null,"updatedAt":null}'
+    fi
+    if [[ -r $install_dir/receipt.json ]]; then
+      printf 'installed: '
+      cat "$install_dir/receipt.json"
+    fi
+    ;;
+  *) usage ;;
+esac

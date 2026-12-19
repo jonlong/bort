@@ -1,4 +1,7 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+import { spawn } from "node:child_process";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runBackup, runRestore } from "./core/backup.js";
 import { BortClient } from "./core/client.js";
 import { loadConfig } from "./core/config.js";
@@ -18,6 +21,7 @@ import {
 import { runLoginPrompt } from "./core/ui/login-prompt.js";
 import { runPlainUI } from "./core/ui/plain.js";
 import { runTui } from "./core/ui/tui.js";
+import { updateWorkerInstallation } from "./extensions/bort-capabilities/execution/index.js";
 
 function usage(): void {
   console.log(`Usage: bort [command] [options]
@@ -34,6 +38,7 @@ ${Object.values(capabilityCli).map(command => `  ${command.usage}`).join("\n")}
   logs [n]   Print the last n lines of the daemon log (default: 80)
   backup     Write a consistent tar backup of state to stdout
   restore    Validate and restore a tar backup from stdin
+  update     Update this coordinator and its worker from exact Bort source
 
 Environment:
   BORT_STATE_DIR  State directory (default: /var/lib/bort)
@@ -54,6 +59,17 @@ async function runChat(config: ReturnType<typeof loadConfig>, args: string[], co
   } else {
     await runTui(client, { accounts: createModelDefaults(config).accounts });
   }
+}
+
+async function runInstalledUpdate(args: string[]): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn("/usr/local/sbin/bort-update", args, { stdio: "inherit" });
+    child.once("error", reject);
+    child.once("close", code => {
+      if (code === 0) resolve();
+      else reject(new Error(`Bort update command exited with code ${code ?? "unknown"}`));
+    });
+  });
 }
 
 async function main(): Promise<void> {
@@ -126,6 +142,19 @@ async function main(): Promise<void> {
     case "restore":
       await runRestore(config);
       break;
+    case "update":
+      await runInstalledUpdate(rest.length === 0 ? ["start"] : rest[0] === "status" ? ["status", ...rest.slice(1)] : ["start", ...rest]);
+      break;
+    case "_update-worker": {
+      if (rest.length !== 1) throw new Error("Internal worker update requires exactly one full commit");
+      const capabilities = loadCapabilitiesConfig(config.stateDir);
+      const script = resolve(dirname(fileURLToPath(import.meta.url)), "../deployment/worker/apply");
+      await updateWorkerInstallation({
+        host: capabilities.workerHost,
+        knownHostsFile: capabilities.knownHostsFile,
+      }, rest[0], script);
+      break;
+    }
     case "-h":
     case "--help":
       usage();

@@ -13,8 +13,19 @@ case "${1:-}" in
   restart)
     exec supervisorctl -c /etc/supervisor/bort.conf restart bort
     ;;
+  apply)
+    reread=$(supervisorctl -c /etc/supervisor/bort.conf reread)
+    [ -z "$reread" ] || printf '%s\n' "$reread"
+    if printf '%s\n' "$reread" | grep -Eq '^bort: (available|changed)$'; then
+      exec supervisorctl -c /etc/supervisor/bort.conf update bort
+    fi
+    exec supervisorctl -c /etc/supervisor/bort.conf restart bort
+    ;;
+  status)
+    supervisorctl -c /etc/supervisor/bort.conf status bort | grep -q '^bort .*RUNNING'
+    ;;
   *)
-    echo "Usage: bort-service start|stop|restart" >&2
+    echo "Usage: bort-service start|stop|restart|apply|status" >&2
     exit 2
     ;;
 esac
