@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: deployment/worker/update <40-hex-sha>" >&2
+  echo "Usage: deployment/worker/apply <40-hex-sha>" >&2
   exit 2
 }
 

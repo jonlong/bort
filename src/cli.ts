@@ -148,7 +148,7 @@ async function main(): Promise<void> {
     case "_update-worker": {
       if (rest.length !== 1) throw new Error("Internal worker update requires exactly one full commit");
       const capabilities = loadCapabilitiesConfig(config.stateDir);
-      const script = resolve(dirname(fileURLToPath(import.meta.url)), "../deployment/worker/update");
+      const script = resolve(dirname(fileURLToPath(import.meta.url)), "../deployment/worker/apply");
       await updateWorkerInstallation({
         host: capabilities.workerHost,
         knownHostsFile: capabilities.knownHostsFile,

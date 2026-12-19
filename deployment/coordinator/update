@@ -137,7 +137,7 @@ run_update() {
     deployment/coordinator/supervisor.conf \
     deployment/coordinator/update \
     deployment/worker/gh \
-    deployment/worker/update; do
+    deployment/worker/apply; do
     [[ -e $candidate/$required ]] || { echo "Built candidate is missing $required" >&2; exit 1; }
   done
   [[ -x $candidate/dist/cli.js ]] || { echo "Built candidate CLI is not executable" >&2; exit 1; }
