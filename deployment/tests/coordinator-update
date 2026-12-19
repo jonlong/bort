@@ -118,7 +118,8 @@ grep -q "\"sourceCommit\":\"$successful_commit\"" "$root/var/lib/bort-install/re
 [[ $(sha256sum "$root/var/lib/bort/bort.sqlite") == "$database_before" ]]
 [[ $(sha256sum "$root/var/lib/bort/auth.json") == "$auth_before" ]]
 [[ $(sha256sum "$root/var/lib/bort/mcp.json") == "$mcp_before" ]]
-[[ $(wc -l < "$supervisor_log") -eq 2 ]]
+[[ $(wc -l < "$supervisor_log") -eq 3 ]]
+grep -q 'reread$' "$supervisor_log"
 grep -q 'restart bort$' "$supervisor_log"
 grep -q 'status bort$' "$supervisor_log"
 if grep -q rex "$supervisor_log"; then
@@ -140,7 +141,8 @@ fi
 [[ $(sha256sum "$root/var/lib/bort/bort.sqlite") == "$database_before" ]]
 [[ $(sha256sum "$root/var/lib/bort/auth.json") == "$auth_before" ]]
 [[ $(sha256sum "$root/var/lib/bort/mcp.json") == "$mcp_before" ]]
-[[ $(wc -l < "$supervisor_log") -eq 3 ]]
+[[ $(wc -l < "$supervisor_log") -eq 5 ]]
+[[ $(grep -c 'reread$' "$supervisor_log") -eq 2 ]]
 [[ $(grep -c 'restart bort$' "$supervisor_log") -eq 2 ]]
 grep -q 'status bort$' "$supervisor_log"
 if grep -q rex "$supervisor_log"; then
