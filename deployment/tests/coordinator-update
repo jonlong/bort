@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+root=$tmp/guest
+fake_bin=$tmp/bin
+supervisor_log=$tmp/supervisor.log
+mkdir -p \
+  "$root/opt/bort/staging" \
+  "$root/usr/local/bin" \
+  "$root/usr/local/sbin" \
+  "$root/etc/supervisor" \
+  "$root/var/lib/bort" \
+  "$root/var/lib/bort-install" \
+  "$fake_bin"
+
+cat > "$fake_bin/npm" <<'EOF'
+#!/bin/sh
+set -eu
+if [ "$1" = ci ]; then
+  exit 0
+fi
+if [ "$1" = run ] && [ "$2" = build ]; then
+  if [ -e FAIL_BUILD ]; then
+    echo "intentional build failure" >&2
+    exit 1
+  fi
+  mkdir -p dist
+  printf '#!/bin/sh\necho "%s"\n' "$(cat VERSION)" > dist/cli.js
+  chmod +x dist/cli.js
+  exit 0
+fi
+echo "unexpected npm invocation: $*" >&2
+exit 1
+EOF
+chmod +x "$fake_bin/npm"
+
+cat > "$fake_bin/supervisorctl" <<'EOF'
+#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$SUPERVISOR_LOG"
+case "$*" in
+  *" status bort")
+    current=$(readlink -f "$GUEST_ROOT/opt/bort/current")
+    [ ! -e "$current/FAIL_HEALTH" ] || exit 1
+    echo "bort RUNNING pid 123, uptime 0:00:02"
+    ;;
+esac
+EOF
+chmod +x "$fake_bin/supervisorctl"
+
+old_source=$root/opt/bort/source
+mkdir -p "$old_source/dist" "$old_source/deployment/coordinator"
+printf '#!/bin/sh\necho old\n' > "$old_source/dist/cli.js"
+chmod +x "$old_source/dist/cli.js"
+printf 'old steering\n' > "$old_source/AGENTS.md"
+cp "$repo_root/deployment/coordinator/"{run,service,supervisor.conf} "$old_source/deployment/coordinator/"
+ln -s "$old_source/dist/cli.js" "$root/usr/local/bin/bort"
+printf 'coordinator\n' > "$root/var/lib/bort-install/role"
+printf '{"role":"coordinator","sourceCommit":"0000000000000000000000000000000000000000","installedAt":"2026-01-01T00:00:00Z"}\n' \
+  > "$root/var/lib/bort-install/receipt.json"
+printf 'database-state\n' > "$root/var/lib/bort/bort.sqlite"
+printf 'auth-state\n' > "$root/var/lib/bort/auth.json"
+printf 'mcp-state\n' > "$root/var/lib/bort/mcp.json"
+receipt_before=$(sha256sum "$root/var/lib/bort-install/receipt.json")
+database_before=$(sha256sum "$root/var/lib/bort/bort.sqlite")
+auth_before=$(sha256sum "$root/var/lib/bort/auth.json")
+mcp_before=$(sha256sum "$root/var/lib/bort/mcp.json")
+
+make_checkout() {
+  local name=$1
+  local fail=${2:-}
+  local checkout=$root/opt/bort/staging/$name
+  mkdir -p "$checkout/deployment/coordinator"
+  cp "$repo_root/deployment/coordinator/"{run,service,supervisor.conf,update} "$checkout/deployment/coordinator/"
+  cp "$repo_root/.nvmrc" "$checkout/.nvmrc"
+  printf '%s steering\n' "$name" > "$checkout/AGENTS.md"
+  printf '%s\n' "$name" > "$checkout/VERSION"
+  printf '{}\n' > "$checkout/package.json"
+  case "$fail" in
+    build) : > "$checkout/FAIL_BUILD" ;;
+    health) : > "$checkout/FAIL_HEALTH" ;;
+  esac
+  git -C "$checkout" init -q
+  git -C "$checkout" config user.name test
+  git -C "$checkout" config user.email test@example.com
+  git -C "$checkout" add .
+  git -C "$checkout" commit -qm "$name"
+  git -C "$checkout" rev-parse HEAD
+}
+
+failed_commit=$(make_checkout failed build)
+if PATH="$fake_bin:$PATH" SUPERVISOR_LOG=$supervisor_log GUEST_ROOT=$root BORT_DEPLOY_ROOT=$root \
+    "$root/opt/bort/staging/failed/deployment/coordinator/update" \
+    --source-commit "$failed_commit"; then
+  echo "failed build unexpectedly applied" >&2
+  exit 1
+fi
+[[ $(readlink -f "$root/usr/local/bin/bort") == "$old_source/dist/cli.js" ]]
+[[ $(sha256sum "$root/var/lib/bort-install/receipt.json") == "$receipt_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/bort.sqlite") == "$database_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/auth.json") == "$auth_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/mcp.json") == "$mcp_before" ]]
+[[ ! -e $supervisor_log ]]
+
+successful_commit=$(make_checkout successful)
+PATH="$fake_bin:$PATH" SUPERVISOR_LOG=$supervisor_log GUEST_ROOT=$root BORT_DEPLOY_ROOT=$root \
+  "$root/opt/bort/staging/successful/deployment/coordinator/update" \
+  --source-commit "$successful_commit" >/dev/null
+
+release=$root/opt/bort/releases/$successful_commit
+[[ $(readlink -f "$root/opt/bort/current") == "$release" ]]
+[[ $(readlink -f "$root/usr/local/bin/bort") == "$release/dist/cli.js" ]]
+[[ $(readlink -f "$root/var/lib/bort/AGENTS.md") == "$release/AGENTS.md" ]]
+grep -q "\"sourceCommit\":\"$successful_commit\"" "$root/var/lib/bort-install/receipt.json"
+[[ $(sha256sum "$root/var/lib/bort/bort.sqlite") == "$database_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/auth.json") == "$auth_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/mcp.json") == "$mcp_before" ]]
+[[ $(wc -l < "$supervisor_log") -eq 3 ]]
+grep -q 'reread$' "$supervisor_log"
+grep -q 'restart bort$' "$supervisor_log"
+grep -q 'status bort$' "$supervisor_log"
+if grep -q rex "$supervisor_log"; then
+  echo "update restarted rex" >&2
+  exit 1
+fi
+
+receipt_after_success=$(sha256sum "$root/var/lib/bort-install/receipt.json")
+: > "$supervisor_log"
+health_commit=$(make_checkout health-failure health)
+if PATH="$fake_bin:$PATH" SUPERVISOR_LOG=$supervisor_log GUEST_ROOT=$root BORT_DEPLOY_ROOT=$root \
+    "$root/opt/bort/staging/health-failure/deployment/coordinator/update" \
+    --source-commit "$health_commit"; then
+  echo "unhealthy release unexpectedly applied" >&2
+  exit 1
+fi
+[[ $(readlink -f "$root/opt/bort/current") == "$release" ]]
+[[ $(sha256sum "$root/var/lib/bort-install/receipt.json") == "$receipt_after_success" ]]
+[[ $(sha256sum "$root/var/lib/bort/bort.sqlite") == "$database_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/auth.json") == "$auth_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/mcp.json") == "$mcp_before" ]]
+[[ $(wc -l < "$supervisor_log") -eq 5 ]]
+[[ $(grep -c 'reread$' "$supervisor_log") -eq 2 ]]
+[[ $(grep -c 'restart bort$' "$supervisor_log") -eq 2 ]]
+grep -q 'status bort$' "$supervisor_log"
+if grep -q rex "$supervisor_log"; then
+  echo "rollback restarted rex" >&2
+  exit 1
+fi
+
+echo "coordinator update harness passed"
