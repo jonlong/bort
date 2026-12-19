@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+[ "$#" -eq 0 ] || { echo "Usage: bort-coordinator" >&2; exit 2; }
+
+install_dir=/var/lib/bort-install
+if [ ! -r "$install_dir/receipt.json" ] || [ ! -r "$install_dir/role" ]; then
+  echo "bort-coordinator: installation receipt is missing" >&2
+  exit 1
+fi
+
+installed_role=$(cat "$install_dir/role")
+if [ "$installed_role" != coordinator ]; then
+  echo "bort-coordinator: installed role is $installed_role, not coordinator" >&2
+  exit 1
+fi
+
+exec /usr/bin/supervisord -n -c /etc/supervisor/bort.conf

@@ -81,8 +81,8 @@ This first slice supports **Streamable HTTP tools only**, optional literal
 There is no stdio process launching, OAuth, project-config discovery, command or
 environment expansion, resource/prompt integration, or live tool-list refresh.
 Pi CLI's `pi mcp` commands and `~/.pi/agent/mcp.json` do not configure bort.
-`mcp.json` is not currently included in `bort backup`; provision it separately
-when restoring or replacing the coordinator.
+`bort backup` includes `mcp.json` when present, alongside the database and model
+credentials, so coordinator replacement preserves this configuration.
 
 **Trust:** only configure servers you trust. Their descriptions and results reach
 the model, and every tool they advertise is callable. Codemode is not a permission

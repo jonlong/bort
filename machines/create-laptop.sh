@@ -40,11 +40,11 @@ if printf '%s\n' "$machines" | jq -e --arg name "$name" 'any(.[]; .name == $name
   exit 1
 fi
 
-# Tailscale uses CGNAT addresses; avoid smolvm's default guest-subnet overlap.
+# Tailscale uses CGNAT addresses; avoid smolvm's default VM subnet overlap.
 smolvm machine create --name "$name" --guest-subnet 10.201.0.0/30 --smolfile "$smolfile"
 smolvm machine start --name "$name"
 
-# start can return before the workload is ready. Require a value from the guest.
+# start can return before the workload is ready. Require a value from the VM.
 ready=false
 probe='test -S /run/tailscale/tailscaled.sock && command -v node >/dev/null && command -v nix >/dev/null && command -v just >/dev/null && command -v git >/dev/null && command -v rex >/dev/null && printf BORT_LAPTOP_READY'
 for ((attempt = 0; attempt < 120; attempt++)); do

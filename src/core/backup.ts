@@ -24,6 +24,7 @@ const FORMAT_VERSION = 1;
 const OPTIONAL_FILES: Readonly<Record<string, (config: BortConfig) => string>> = {
   "auth.json": config => config.authPath,
   "device-id": config => config.deviceIdPath,
+  "mcp.json": config => join(config.stateDir, "mcp.json"),
 };
 const ALLOWED_FILES = new Set<string>(["manifest.json", "bort.sqlite", ...Object.keys(OPTIONAL_FILES)]);
 
