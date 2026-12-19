@@ -41,12 +41,20 @@ if [[ $role == coordinator ]]; then
   apt-get install -y --no-install-recommends ca-certificates curl git gh supervisor
   curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball
   "$source_dir/setup.sh"
-  install -d -m 0755 /etc/supervisor
+  install -d -m 0755 /etc/supervisor /opt/bort
   install -d -m 0700 /var/lib/bort
-  install -m 0644 "$source_dir/AGENTS.md" /var/lib/bort/AGENTS.md
-  install -m 0644 "$source_dir/deployment/coordinator/supervisor.conf" /etc/supervisor/bort.conf
-  install -m 0755 "$source_dir/deployment/coordinator/service" /usr/local/sbin/bort-service
-  install -m 0755 "$source_dir/deployment/coordinator/run" /usr/local/bin/bort-coordinator
+
+  current_tmp=/opt/bort/.current.$$
+  trap 'rm -f "$current_tmp"' EXIT
+  ln -s "$source_dir" "$current_tmp"
+  mv -Tf "$current_tmp" /opt/bort/current
+  trap - EXIT
+
+  ln -sfn /opt/bort/current/dist/cli.js /usr/local/bin/bort
+  ln -sfn /opt/bort/current/AGENTS.md /var/lib/bort/AGENTS.md
+  ln -sfn /opt/bort/current/deployment/coordinator/supervisor.conf /etc/supervisor/bort.conf
+  ln -sfn /opt/bort/current/deployment/coordinator/service /usr/local/sbin/bort-service
+  ln -sfn /opt/bort/current/deployment/coordinator/run /usr/local/bin/bort-coordinator
 else
   apt-get update
   apt-get install -y --no-install-recommends ca-certificates curl git gh

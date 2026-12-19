@@ -110,3 +110,12 @@ Earlier task validation results are recorded in `docs/architecture/0006-task-run
 4. Installs Pi via the official installer (`https://pi.dev/install.sh`) and builds/links `bort`.
 
 Pass `--worker` (`setup.sh --worker`) for the disposable `bort-worker` VM: it installs `ripgrep` and `jq` alongside `curl`/`ca-certificates`/`xz-utils`, configures the `bort-agent[bot]` git identity, and installs pinned Node.js, skipping Pi and `bort`.
+
+## Guest deployment
+
+`deployment/install` performs first installation into a prepared guest.
+`deployment/coordinator/update` is the narrower in-place interface: hwat stages
+an exact checkout under `/opt/bort/staging`, passes its full commit, and Bort
+builds it before atomically switching `/opt/bort/current`. The update restarts
+and checks only the Bort Supervisor program; it does not manage the VM,
+Tailscale, or durable state. Applying an older exact commit uses the same path.
