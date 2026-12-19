@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fake_bin=$tmp/bin
+mkdir -p "$fake_bin" "$tmp/state"
+
+cat > "$fake_bin/tailscale" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$*" = "status --json" ]
+printf '%s\n' '{"Peer":{"peer":{"ID":"node-1","HostName":"bort-worker","DNSName":"bort-worker.example.ts.net.","sshHostKeys":["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest"]}}}'
+EOF
+chmod +x "$fake_bin/tailscale"
+
+cat > "$fake_bin/ssh" <<'EOF'
+#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$SSH_LOG"
+cat > "$SSH_STDIN"
+EOF
+chmod +x "$fake_bin/ssh"
+
+commit=1234567890abcdef1234567890abcdef12345678
+PATH="$fake_bin:$PATH" BORT_STATE_DIR=$tmp/state SSH_LOG=$tmp/ssh.log SSH_STDIN=$tmp/stdin \
+  node "$repo_root/dist/cli.js" _update-worker "$commit"
+
+grep -q 'root@bort-worker bash -s -- 1234567890abcdef1234567890abcdef12345678$' "$tmp/ssh.log"
+grep -q 'HostKeyAlias=bort-execution-worker' "$tmp/ssh.log"
+grep -q '^bort-execution-worker ssh-ed25519 ' "$tmp/state/worker-known-hosts"
+cmp -s "$tmp/stdin" "$repo_root/deployment/worker/update"
+
+lines_before=$(wc -l < "$tmp/ssh.log")
+if PATH="$fake_bin:$PATH" BORT_STATE_DIR=$tmp/state SSH_LOG=$tmp/ssh.log SSH_STDIN=$tmp/stdin \
+    node "$repo_root/dist/cli.js" _update-worker "$commit" arbitrary-host >/dev/null 2>&1; then
+  echo "internal worker update accepted an arbitrary host" >&2
+  exit 1
+fi
+[[ $(wc -l < "$tmp/ssh.log") -eq $lines_before ]]
+
+echo "worker update transport harness passed"

@@ -14,6 +14,14 @@ export interface WorkerExecution {
 
 type Peer = { ID: string; HostName: string; DNSName: string; sshHostKeys?: string[] };
 
+export interface AuthenticatedWorker {
+  readonly host: string;
+  readonly nodeId: string;
+  readonly identity: string;
+  readonly knownHostsFile: string;
+  readonly hostKeyAlias: string;
+}
+
 /** Trust the tailnet's authenticated host keys, never keys scanned from the SSH endpoint. */
 export function workerIdentity(status: { Peer?: Record<string, Peer> }, host: string): Peer {
   const peers = Object.values(status.Peer ?? {}).filter(p => p.HostName === host || p.DNSName.replace(/\.$/, "") === host);
@@ -27,6 +35,32 @@ export function workerIdentity(status: { Peer?: Record<string, Peer> }, host: st
   return peer;
 }
 
+async function resolveAuthenticatedWorker(options: { host: string; knownHostsFile: string }): Promise<AuthenticatedWorker & { hostKeys: string[] }> {
+  const { stdout } = await exec("tailscale", ["status", "--json"], { timeout: 10000, maxBuffer: 4 * 1024 * 1024 });
+  const peer = workerIdentity(JSON.parse(stdout), options.host);
+  return {
+    host: options.host,
+    nodeId: peer.ID,
+    identity: JSON.stringify([peer.ID, peer.sshHostKeys]),
+    knownHostsFile: options.knownHostsFile,
+    hostKeyAlias: "bort-execution-worker",
+    hostKeys: peer.sshHostKeys!,
+  };
+}
+
+async function writeKnownHosts(worker: AuthenticatedWorker & { hostKeys: string[] }): Promise<void> {
+  await mkdir(dirname(worker.knownHostsFile), { recursive: true, mode: 0o700 });
+  const temporary = `${worker.knownHostsFile}.${process.pid}.tmp`;
+  await writeFile(temporary, worker.hostKeys.map(key => `${worker.hostKeyAlias} ${key}\n`).join(""), { mode: 0o600 });
+  await rename(temporary, worker.knownHostsFile);
+}
+
+export async function authenticateWorker(options: { host: string; knownHostsFile: string }): Promise<AuthenticatedWorker> {
+  const worker = await resolveAuthenticatedWorker(options);
+  await writeKnownHosts(worker);
+  return worker;
+}
+
 /** Coordinator-side adapter only. Provisioning the execution host is not its responsibility. */
 export function createWorkerExecution(options: { host: string; knownHostsFile: string }): WorkerExecution {
   let connection: Connection | undefined;
@@ -34,25 +68,21 @@ export function createWorkerExecution(options: { host: string; knownHostsFile: s
   let nodeId = "";
   let closed = false;
   let pending: Promise<void> = Promise.resolve();
-  const alias = "bort-execution-worker";
-
   const refresh = async () => {
     if (closed) throw new Error("Worker execution is closed");
-    const { stdout } = await exec("tailscale", ["status", "--json"], { timeout: 10000, maxBuffer: 4 * 1024 * 1024 });
-    const peer = workerIdentity(JSON.parse(stdout), options.host);
-    const current = JSON.stringify([peer.ID, peer.sshHostKeys]);
-    if (connection && current === identity) return;
+    const authenticated = await resolveAuthenticatedWorker(options);
+    if (connection && authenticated.identity === identity) return;
     // This file is exclusively ours. Replacement is atomic and uses only authenticated tailnet keys.
-    await mkdir(dirname(options.knownHostsFile), { recursive: true, mode: 0o700 });
-    const temporary = `${options.knownHostsFile}.tmp`;
-    await writeFile(temporary, peer.sshHostKeys!.map(key => `${alias} ${key}\n`).join(""), { mode: 0o600 });
-    await rename(temporary, options.knownHostsFile);
+    await writeKnownHosts(authenticated);
     connection?.close();
     connection = sshConnection({
-      host: options.host, user: "root", knownHostsFile: options.knownHostsFile, hostKeyAlias: alias,
+      host: authenticated.host,
+      user: "root",
+      knownHostsFile: authenticated.knownHostsFile,
+      hostKeyAlias: authenticated.hostKeyAlias,
     }).connection;
-    identity = current;
-    nodeId = peer.ID;
+    identity = authenticated.identity;
+    nodeId = authenticated.nodeId;
   };
 
   return {
