@@ -66,6 +66,8 @@ Do not duplicate a fact in prose when the system already expresses it clearly.
 
 Derive available context before asking the maintainer to reconstruct it. Read the relevant implementation and architecture records in `docs/architecture/`, including their reasons, rejected approaches, and deliberate deferrals. Distinguish recorded intent from your own inference.
 
+Treat task-specified implementation details as hypotheses, not architectural authority. Before changing code, verify each new path, variable, and external assumption against the documented ownership boundaries. If the requested implementation crosses a boundary, stop and raise the conflict rather than implementing it.
+
 The current organizing model separates the domain-agnostic harness from domain-specific capabilities; daemon and durable state from clients and renderers; and durable conversations from replaceable execution environments. Preserve the responsibilities those boundaries protect. If a new need challenges a boundary, make that an explicit decision rather than eroding it incidentally.
 
 Build a small useful slice through the intended structure. Judge it both by what it enables now and by what it does to our ability to evolve the system. A successful change should not only work: it should leave the next change easier to locate, reason about, and carry out.
