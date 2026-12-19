@@ -42,7 +42,11 @@ cat > "$fake_bin/supervisorctl" <<'EOF'
 set -eu
 printf '%s\n' "$*" >> "$SUPERVISOR_LOG"
 case "$*" in
-  *" status bort") echo "bort RUNNING pid 123, uptime 0:00:02" ;;
+  *" status bort")
+    current=$(readlink -f "$GUEST_ROOT/opt/bort/current")
+    [ ! -e "$current/FAIL_HEALTH" ] || exit 1
+    echo "bort RUNNING pid 123, uptime 0:00:02"
+    ;;
 esac
 EOF
 chmod +x "$fake_bin/supervisorctl"
@@ -73,9 +77,10 @@ make_checkout() {
   printf '%s steering\n' "$name" > "$checkout/AGENTS.md"
   printf '%s\n' "$name" > "$checkout/VERSION"
   printf '{}\n' > "$checkout/package.json"
-  if [ -n "$fail" ]; then
-    : > "$checkout/FAIL_BUILD"
-  fi
+  case "$fail" in
+    build) : > "$checkout/FAIL_BUILD" ;;
+    health) : > "$checkout/FAIL_HEALTH" ;;
+  esac
   git -C "$checkout" init -q
   git -C "$checkout" config user.name test
   git -C "$checkout" config user.email test@example.com
@@ -84,8 +89,8 @@ make_checkout() {
   git -C "$checkout" rev-parse HEAD
 }
 
-failed_commit=$(make_checkout failed yes)
-if PATH="$fake_bin:$PATH" SUPERVISOR_LOG=$supervisor_log BORT_DEPLOY_ROOT=$root \
+failed_commit=$(make_checkout failed build)
+if PATH="$fake_bin:$PATH" SUPERVISOR_LOG=$supervisor_log GUEST_ROOT=$root BORT_DEPLOY_ROOT=$root \
     "$root/opt/bort/staging/failed/deployment/coordinator/update" \
     --source-commit "$failed_commit"; then
   echo "failed build unexpectedly applied" >&2
@@ -98,7 +103,7 @@ fi
 [[ ! -e $supervisor_log ]]
 
 successful_commit=$(make_checkout successful)
-PATH="$fake_bin:$PATH" SUPERVISOR_LOG=$supervisor_log BORT_DEPLOY_ROOT=$root \
+PATH="$fake_bin:$PATH" SUPERVISOR_LOG=$supervisor_log GUEST_ROOT=$root BORT_DEPLOY_ROOT=$root \
   "$root/opt/bort/staging/successful/deployment/coordinator/update" \
   --source-commit "$successful_commit" >/dev/null
 
@@ -114,6 +119,27 @@ grep -q 'restart bort$' "$supervisor_log"
 grep -q 'status bort$' "$supervisor_log"
 if grep -q rex "$supervisor_log"; then
   echo "update restarted rex" >&2
+  exit 1
+fi
+
+receipt_after_success=$(sha256sum "$root/var/lib/bort-install/receipt.json")
+: > "$supervisor_log"
+health_commit=$(make_checkout health-failure health)
+if PATH="$fake_bin:$PATH" SUPERVISOR_LOG=$supervisor_log GUEST_ROOT=$root BORT_DEPLOY_ROOT=$root \
+    "$root/opt/bort/staging/health-failure/deployment/coordinator/update" \
+    --source-commit "$health_commit"; then
+  echo "unhealthy release unexpectedly applied" >&2
+  exit 1
+fi
+[[ $(readlink -f "$root/opt/bort/current") == "$release" ]]
+[[ $(sha256sum "$root/var/lib/bort-install/receipt.json") == "$receipt_after_success" ]]
+[[ $(sha256sum "$root/var/lib/bort/bort.sqlite") == "$database_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/auth.json") == "$auth_before" ]]
+[[ $(wc -l < "$supervisor_log") -eq 3 ]]
+[[ $(grep -c 'restart bort$' "$supervisor_log") -eq 2 ]]
+grep -q 'status bort$' "$supervisor_log"
+if grep -q rex "$supervisor_log"; then
+  echo "rollback restarted rex" >&2
   exit 1
 fi
 
