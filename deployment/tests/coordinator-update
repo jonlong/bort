@@ -63,9 +63,11 @@ printf '{"role":"coordinator","sourceCommit":"0000000000000000000000000000000000
   > "$root/var/lib/bort-install/receipt.json"
 printf 'database-state\n' > "$root/var/lib/bort/bort.sqlite"
 printf 'auth-state\n' > "$root/var/lib/bort/auth.json"
+printf 'mcp-state\n' > "$root/var/lib/bort/mcp.json"
 receipt_before=$(sha256sum "$root/var/lib/bort-install/receipt.json")
 database_before=$(sha256sum "$root/var/lib/bort/bort.sqlite")
 auth_before=$(sha256sum "$root/var/lib/bort/auth.json")
+mcp_before=$(sha256sum "$root/var/lib/bort/mcp.json")
 
 make_checkout() {
   local name=$1
@@ -100,6 +102,7 @@ fi
 [[ $(sha256sum "$root/var/lib/bort-install/receipt.json") == "$receipt_before" ]]
 [[ $(sha256sum "$root/var/lib/bort/bort.sqlite") == "$database_before" ]]
 [[ $(sha256sum "$root/var/lib/bort/auth.json") == "$auth_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/mcp.json") == "$mcp_before" ]]
 [[ ! -e $supervisor_log ]]
 
 successful_commit=$(make_checkout successful)
@@ -114,6 +117,7 @@ release=$root/opt/bort/releases/$successful_commit
 grep -q "\"sourceCommit\":\"$successful_commit\"" "$root/var/lib/bort-install/receipt.json"
 [[ $(sha256sum "$root/var/lib/bort/bort.sqlite") == "$database_before" ]]
 [[ $(sha256sum "$root/var/lib/bort/auth.json") == "$auth_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/mcp.json") == "$mcp_before" ]]
 [[ $(wc -l < "$supervisor_log") -eq 2 ]]
 grep -q 'restart bort$' "$supervisor_log"
 grep -q 'status bort$' "$supervisor_log"
@@ -135,6 +139,7 @@ fi
 [[ $(sha256sum "$root/var/lib/bort-install/receipt.json") == "$receipt_after_success" ]]
 [[ $(sha256sum "$root/var/lib/bort/bort.sqlite") == "$database_before" ]]
 [[ $(sha256sum "$root/var/lib/bort/auth.json") == "$auth_before" ]]
+[[ $(sha256sum "$root/var/lib/bort/mcp.json") == "$mcp_before" ]]
 [[ $(wc -l < "$supervisor_log") -eq 3 ]]
 [[ $(grep -c 'restart bort$' "$supervisor_log") -eq 2 ]]
 grep -q 'status bort$' "$supervisor_log"
