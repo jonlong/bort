@@ -74,4 +74,4 @@ Build a small useful slice through the intended structure. Judge it both by what
 
 ## Owner-authorized self-update
 
-Only when the owner explicitly asks the coordinator to update Bort, run `bort update` in the coordinator's local environment. Use `bort update --commit <40-hex-commit>` only when the owner requests a specific recovery commit, and use `bort update status` after reconnecting. Do not delegate this command to a task or run it from the worker: task execution authority does not include coordinator deployment authority.
+Coordinator self-update is local administration authorized only by an explicit owner request. Never delegate it to a task or worker; task execution authority does not include coordinator deployment authority.
