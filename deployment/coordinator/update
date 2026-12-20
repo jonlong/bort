@@ -58,11 +58,16 @@ installed_commit() {
 
 update_worker() {
   local release=$1 commit=$2
-  if [[ -n $root ]]; then
-    BORT_STATE_DIR=$state_dir node "$release/dist/cli.js" _update-worker "$commit"
-  else
-    node "$release/dist/cli.js" _update-worker "$commit"
-  fi
+  local host=${BORT_WORKER_HOST:-bort-worker}
+  node --input-type=module - \
+    "$release/dist/extensions/bort-capabilities/execution/index.js" \
+    "$host" "$state_dir/worker-known-hosts" "$commit" \
+    "$release/deployment/worker/apply" <<'EOF'
+import { pathToFileURL } from "node:url";
+const [modulePath, host, knownHostsFile, sourceCommit, script] = process.argv.slice(2);
+const { updateWorkerInstallation } = await import(pathToFileURL(modulePath).href);
+await updateWorkerInstallation({ host, knownHostsFile }, sourceCommit, script);
+EOF
 }
 
 run_update() {
@@ -132,6 +137,7 @@ run_update() {
   for required in \
     AGENTS.md \
     dist/cli.js \
+    dist/extensions/bort-capabilities/execution/index.js \
     deployment/coordinator/run \
     deployment/coordinator/service \
     deployment/coordinator/supervisor.conf \
