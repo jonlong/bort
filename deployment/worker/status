@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $# -eq 0 ]] || exit 2
+root=${BORT_DEPLOY_ROOT:-}
+install_dir=$root/var/lib/bort-install
+[[ $(cat "$install_dir/role") == worker ]] || exit 1
+active=$root/opt/bort/current
+[[ -L $active ]] || active=$root/opt/bort/source
+commit=$(git -C "$active" rev-parse --verify 'HEAD^{commit}')
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || exit 1
+printf '{"activeCommit":"%s","receipt":' "$commit"
+cat "$install_dir/receipt.json"
+printf '}\n'

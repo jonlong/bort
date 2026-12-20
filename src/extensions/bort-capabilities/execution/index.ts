@@ -1,16 +1,16 @@
 import type { Context } from "@earendil-works/chord/context";
-import { join } from "node:path";
+import { loadWorkerConnectionConfig } from "../../../worker-connection.js";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Placement, placeOnWorker, type EnvironmentTarget } from "./placement.js";
 import { createWorkerExecution, type WorkerExecution } from "./worker.js";
 
-export { updateWorkerInstallation } from "./worker.js";
 export { placeOnWorker };
 export type WorkspaceBinding = typeof placeOnWorker;
 
 export const executionEnvironmentHelp = "  BORT_WORKER_HOST      Tailscale execution host (default: bort-worker)";
 export function loadExecutionConfig(stateDir: string, env: NodeJS.ProcessEnv = process.env) {
-  return { workerHost: env.BORT_WORKER_HOST || "bort-worker", knownHostsFile: join(stateDir, "worker-known-hosts") };
+  const { host, knownHostsFile } = loadWorkerConnectionConfig(stateDir, env);
+  return { workerHost: host, knownHostsFile };
 }
 
 /** Public entry point: callers do not construct connections or inspect placement documents. */

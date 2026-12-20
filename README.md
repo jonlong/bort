@@ -8,6 +8,8 @@
 - `src/core/defaults/` — our agent choices: provider/model and login method, instructions, working-directory tools, coding tools, images, codemode, retries, and compaction.
 - `src/extensions/bort-capabilities/` — one native `bort-capabilities` extension; its `index.ts` and `config.ts` wire together coordinator identity and the public `tasks/` and `execution/` modules.
 - `src/cli.ts` — application entry point composing core and capabilities.
+- `deployment/` and `src/deployment/` — installed role lifecycle and its typed administration entry point, independent of task execution.
+- `src/worker-connection.ts` — coordinator-side worker configuration and authenticated identity, shared by execution and deployment.
 
 Core does not import capabilities. Its startup receives runtime options; the application supplies our defaults and the capability bundle. Different agent choices do not require rewriting the daemon or protocol.
 
@@ -122,13 +124,35 @@ started it. After reconnecting, inspect the result and exact installed receipt:
 bort update status
 ```
 
+Status distinguishes running, completed, failed, and interrupted updates and
+compares both roles' active commits with their receipts. If the worker cannot
+be inspected, its state is reported as unverified. The two guests cannot form
+an atomic transaction; a mismatch needs recovery, not a worker reset. Details
+are retained in `/var/lib/bort-install/update.log`.
+
 A failed fetch or candidate build does not change the active coordinator or its
 receipt. A coordinator apply failure attempts to restore both roles to the prior
-receipt commit. If that cross-VM rollback is interrupted, status and
-`/var/lib/bort-install/update.log` report the failure; rerunning either exact
-commit converges both roles without deleting worker workspaces. Routine updates
-require the installed Node version to match the candidate's `.nvmrc`; a Node or
-other foundational machine change still requires the existing rebuild path.
+receipt commit. Rerunning either exact commit converges both roles without
+deleting worker workspaces. Routine updates require the installed Node version
+to match the candidate's `.nvmrc`; a Node or other foundational machine change
+still requires the existing rebuild path.
+
+### First update and recovery access
+
+An installation that predates `bort update` needs a one-time, owner-authorized
+entry into this path. Prepare a separate exact checkout under
+`/opt/bort/releases/<commit>`, run `npm ci --no-audit --no-fund` and `npm run build`
+there, then run its `deployment/coordinator/update start --commit <commit>` as
+root on the coordinator. Do not pull or reset the active `/opt/bort/source`
+checkout. The existing guest must already have the pinned Node runtime,
+Supervisor, Tailscale/SSH, and `flock` from util-linux.
+
+The updater keeps `/usr/local/sbin/bort-update` pinned to a retained build rather
+than the active application pointer. If rollback restores an older CLI that has
+no `update` command, use `bort-update status` and
+`bort-update start --commit <40-hex-commit>` directly. Keep the checkout targeted
+by that link as well as the active and rollback releases; administration must
+remain available even when the application is rolled back.
 
 ## VM bootstrap (`setup.sh`)
 
