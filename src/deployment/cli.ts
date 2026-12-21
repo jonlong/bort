@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { fstatSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "../../src/core/config.js";
+import { loadConfig } from "../core/config.js";
 import { Installation, atomicJson, execute } from "./installation.js";
 import { lastUpdate, needsRecovery, requestUpdate, runUpdate, type Update } from "./update.js";
 

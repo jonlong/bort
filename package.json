@@ -6,10 +6,10 @@
     "node": "22.23.5"
   },
   "bin": {
-    "bort": "./dist/src/cli.js"
+    "bort": "./dist/cli.js"
   },
   "scripts": {
-    "build": "tsc && chmod +x dist/src/cli.js",
+    "build": "tsc && chmod +x dist/cli.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",
     "bort": "node --experimental-strip-types src/cli.ts"

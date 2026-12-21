@@ -4,7 +4,7 @@ import { closeSync, openSync } from "node:fs";
 import { mkdir, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { BortConfig } from "../../src/core/config.js";
+import type { BortConfig } from "../core/config.js";
 
 export interface Release { directory: string; commit: string }
 export interface Receipt {
@@ -120,7 +120,7 @@ export class Installation {
     await this.run("npm", ["ci", "--no-audit", "--no-fund"], { cwd: directory, timeout: 600_000 });
     await this.run("npm", ["run", "build"], { cwd: directory, timeout: 600_000 });
     await this.verify(release);
-    await this.run(process.execPath, [join(directory, "dist/src/cli.js"), "--help"]);
+    await this.run(process.execPath, [join(directory, "dist/cli.js"), "--help"]);
     return release;
   }
 
@@ -129,7 +129,7 @@ export class Installation {
     if (process.version !== `v${requiredNode}`) throw new Error(`Release needs Node ${requiredNode}; use hwat to update the installed environment`);
     // These files describe the installed environment, not the replaceable application.
     // Conservatively require installation if they change, rather than rerunning bootstrap during chat.
-    for (const path of ["setup.sh", "deployment/install", "deployment/coordinator"]) {
+    for (const path of ["setup.sh", "deployment/install", "deployment/coordinator", "src/deployment"]) {
       const tree = (cwd: string) => this.run("git", ["rev-parse", `HEAD:${path}`], { cwd });
       if (await tree(release.directory) !== await tree(this.paths.administration)) {
         throw new Error(`Installed deployment requirements changed (${path}); use the hwat installation path`);
@@ -140,7 +140,7 @@ export class Installation {
   async backup(id: string): Promise<void> {
     const directory = join(this.paths.state, "backups");
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    await this.run(process.execPath, [join(this.paths.administration, "dist/src/cli.js"), "backup"], {
+    await this.run(process.execPath, [join(this.paths.administration, "dist/cli.js"), "backup"], {
       stdoutFile: join(directory, `${id}.tar`), timeout: 120_000,
       env: { ...process.env, BORT_STATE_DIR: this.config.stateDir },
     });
@@ -174,7 +174,7 @@ export class Installation {
       try {
         const status = await this.run("supervisorctl", ["-c", this.paths.supervisor, "status", "bort"], { timeout: Math.min(5000, Math.max(1, deadline - Date.now())) });
         if (!/^bort\s+RUNNING\b/.test(status)) throw new Error(status);
-        await this.run(process.execPath, [join(this.paths.administration, "dist/deployment/coordinator/probe.js"), this.config.sockPath], {
+        await this.run(process.execPath, [join(this.paths.administration, "dist/deployment/probe.js"), this.config.sockPath], {
           timeout: Math.min(5000, Math.max(1, deadline - Date.now())),
         });
         return;

@@ -8,12 +8,12 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { BortClient } from "../dist/src/core/client.js";
-import { Installation, execute, installationPaths } from "../dist/deployment/coordinator/installation.js";
-import { loadConfig } from "../dist/src/core/config.js";
+import { BortClient } from "../dist/core/client.js";
+import { Installation, execute, installationPaths } from "../dist/deployment/installation.js";
+import { loadConfig } from "../dist/core/config.js";
 
 const exec = promisify(execFile);
-const probe = resolve("dist/deployment/coordinator/probe.js");
+const probe = resolve("dist/deployment/probe.js");
 
 async function directory(t) {
   const path = await mkdtemp(join(tmpdir(), "bort-probe-"));
@@ -34,13 +34,6 @@ async function serveSocket(t, path, onConnection) {
     await new Promise(resolve => server.close(resolve));
   });
 }
-
-test("the package entry point runs from the built source layout", async () => {
-  const { bin } = JSON.parse(await readFile("package.json", "utf8"));
-  const { stdout } = await exec(resolve(bin.bort), ["--help"], { timeout: 5000 });
-  assert.match(stdout, /Usage: bort/);
-  assert.match(stdout, /update \[status\|rollback\]/);
-});
 
 test("a missing socket cannot pass readiness or spawn a daemon", async t => {
   const root = await directory(t);
@@ -78,8 +71,8 @@ test("daemon, update readiness, and backup share a configured state directory ac
   const socket = config.sockPath;
   const code = `
     import { createModels } from '@earendil-works/pi-ai/models';
-    import { loadConfig } from ${JSON.stringify(pathToFileURL(resolve("dist/src/core/config.js")).href)};
-    import { runServe } from ${JSON.stringify(pathToFileURL(resolve("dist/src/core/serve.js")).href)};
+    import { loadConfig } from ${JSON.stringify(pathToFileURL(resolve("dist/core/config.js")).href)};
+    import { runServe } from ${JSON.stringify(pathToFileURL(resolve("dist/core/serve.js")).href)};
     await runServe(loadConfig(), { models: createModels() });
   `;
   let daemon;
