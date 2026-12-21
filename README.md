@@ -104,7 +104,9 @@ Earlier task validation results are recorded in `docs/architecture/0006-task-run
 
 ## Updating an installed Bort
 
-Only after the owner explicitly asks, the coordinator runs:
+Ask the main coordinator to update itself. This is local administration, not a
+coding task: a request to implement or review update support is not permission to
+deploy it. Only after the owner explicitly asks for the update, the coordinator runs:
 
 ```sh
 bort update
@@ -118,7 +120,11 @@ conversations, and worker task directories stay in place. For recovery, select a
 specific retained commit with `bort update --commit <40-hex-commit>`.
 
 The command detaches its final handoff because it restarts the process that
-started it. After reconnecting, inspect the result and exact installed receipt:
+started it. “Started” is not success. Before committing the new receipt, the
+updater requires both Supervisor's running state and a normal chat attachment
+that receives a durable conversation snapshot within 60 seconds. The check
+submits no work and starts no daemon. After reconnecting, inspect the result and
+exact installed receipt:
 
 ```sh
 bort update status
@@ -132,10 +138,17 @@ are retained in `/var/lib/bort-install/update.log`.
 
 A failed fetch or candidate build does not change the active coordinator or its
 receipt. A coordinator apply failure attempts to restore both roles to the prior
-receipt commit. Rerunning either exact commit converges both roles without
-deleting worker workspaces. Routine updates require the installed Node version
+receipt commit and verifies that the restored coordinator can serve chat too.
+Rerunning either exact commit converges both roles without deleting worker
+workspaces. Routine updates require the installed Node version on **both guests**
 to match the candidate's `.nvmrc`; a Node or other foundational machine change
 still requires the existing rebuild path.
+
+Rollback restores application releases, not a snapshot of the database or
+external effects. A release with incompatible durable-state migrations needs an
+explicit migration/recovery plan; a successful readiness check does not prove
+that every tool or model provider works. Update status compares source receipts
+and active pointers, not ongoing daemon health.
 
 ### First update and recovery access
 

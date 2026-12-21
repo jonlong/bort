@@ -67,6 +67,14 @@ update_worker() {
   node "$admin_dir/dist/deployment/cli.js" apply-worker "$1"
 }
 
+apply_coordinator() {
+  "$admin_dir/deployment/coordinator/service" apply || return
+  "$admin_dir/deployment/coordinator/service" status || return
+  node "$admin_dir/dist/deployment/cli.js" ready || return
+  # A process exit during attachment must not be mistaken for a healthy restart.
+  "$admin_dir/deployment/coordinator/service" status
+}
+
 run_update() {
   local requested_commit=$1
   local source_commit="" candidate="" release_dir="" old_target="" old_commit=""
@@ -74,7 +82,7 @@ run_update() {
     local rollback_failed=0
     echo "Coordinator update failed; restoring $rollback_commit" >&2
     link_atomically "$rollback_target" "$current_link" || rollback_failed=1
-    "$admin_dir/deployment/coordinator/service" apply || rollback_failed=1
+    apply_coordinator || rollback_failed=1
     update_worker "$rollback_commit" || rollback_failed=1
     if ((rollback_failed)); then
       cleanup_result="rollback incomplete; inspect status and log"
@@ -227,8 +235,7 @@ run_update() {
 
   link_atomically "$release_dir" "$current_link"
   write_status restarting "$source_commit" ""
-  "$admin_dir/deployment/coordinator/service" apply
-  "$admin_dir/deployment/coordinator/service" status >/dev/null
+  apply_coordinator
   if [[ -x $release_dir/deployment/coordinator/update ]]; then
     link_atomically "$release_dir/deployment/coordinator/update" "$root/usr/local/sbin/bort-update"
   fi

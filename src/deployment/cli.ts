@@ -1,5 +1,6 @@
 import { applyWorker } from "./worker.js";
 import { printUpdateStatus } from "./status.js";
+import { waitForCoordinator } from "./readiness.js";
 
 // Internal entry point for deployment/coordinator/update, not a capability or daemon command.
 async function main(): Promise<void> {
@@ -10,8 +11,10 @@ async function main(): Promise<void> {
     await applyWorker(argument, stateDir);
   } else if (extra.length === 0 && command === "status" && (argument === "running" || argument === "idle")) {
     await printUpdateStatus(root, argument === "running", stateDir);
+  } else if (extra.length === 0 && command === "ready" && argument === undefined) {
+    await waitForCoordinator(`${stateDir}/bort.sock`);
   } else {
-    throw new Error("Usage: deployment CLI apply-worker <40-hex-sha> | status running|idle");
+    throw new Error("Usage: deployment CLI apply-worker <40-hex-sha> | status running|idle | ready");
   }
 }
 

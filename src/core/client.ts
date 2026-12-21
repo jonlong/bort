@@ -172,12 +172,17 @@ export class BortClient {
     });
   }
 
-  static async connect(sockPath: string, conversationId?: string): Promise<BortClient> {
-    const socket = createConnection(sockPath);
+  static async connect(sockPath: string, conversationId?: string, signal?: AbortSignal): Promise<BortClient> {
+    const socket = createConnection({ path: sockPath, signal });
     const client = new BortClient(socket, conversationId);
     client.#write({ type: "attach", conversationId });
-    await client.#ready;
-    return client;
+    try {
+      await client.#ready;
+      return client;
+    } catch (error) {
+      socket.destroy();
+      throw error;
+    }
   }
 
   getView(): ConversationView {

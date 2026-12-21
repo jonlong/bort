@@ -56,6 +56,13 @@ actual=$(git -C "$release_dir" rev-parse --verify 'HEAD^{commit}')
   echo "Worker release is missing deployment/worker/gh" >&2
   exit 1
 }
+required_node=$(tr -d '[:space:]' < "$release_dir/.nvmrc")
+actual_node=$(node --version 2>/dev/null || true)
+if [[ $actual_node != "v$required_node" ]]; then
+  echo "Bort $source_commit requires Node v$required_node on the worker; installed version is ${actual_node:-missing}" >&2
+  echo "Runtime changes require a foundational VM rebuild" >&2
+  exit 1
+fi
 
 old_target=$current_target
 if [[ -z $old_target ]]; then
