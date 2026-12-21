@@ -10,6 +10,8 @@ import { createInstructions } from "./instructions.js";
 import { createWorkingDirectory } from "./working-directory.js";
 import { createModelDefaults, initialModel } from "./models.js";
 import { createMcp } from "./mcp/index.js";
+import { createFilesystemSkillSource } from "./skills/filesystem.js";
+import { createSkills } from "./skills/index.js";
 
 /** Our chosen equipment and behavior for an ordinary agent. The runtime accepts other choices. */
 export async function createDefaults(config: BortConfig): Promise<RuntimeOptions> {
@@ -24,6 +26,7 @@ export async function createDefaults(config: BortConfig): Promise<RuntimeOptions
     agent: model ? { model } : {},
     extensions: [
       createInstructions(config.stateDir),
+      createSkills(createFilesystemSkillSource()),
       createWorkingDirectory(),
       createCodingTools({ images }),
       createFitImagesExtension(images),
