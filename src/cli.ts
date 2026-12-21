@@ -1,5 +1,6 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 import { runBackup, runRestore } from "./core/backup.js";
+import { runUpdateCommand } from "./deployment/command.js";
 import { BortClient } from "./core/client.js";
 import { loadConfig } from "./core/config.js";
 import {
@@ -32,6 +33,7 @@ ${Object.values(capabilityCli).map(command => `  ${command.usage}`).join("\n")}
   stop       Stop the background coordinator daemon
   restart    Restart the background coordinator daemon
   logs [n]   Print the last n lines of the daemon log (default: 80)
+  update     Update the installed coordinator (update [status|rollback])
   backup     Write a consistent tar backup of state to stdout
   restore    Validate and restore a tar backup from stdin
 
@@ -120,6 +122,9 @@ async function main(): Promise<void> {
       console.log(await readDaemonLogs(config, lines));
       break;
     }
+    case "update":
+      await runUpdateCommand(rest);
+      break;
     case "backup":
       await runBackup(config);
       break;

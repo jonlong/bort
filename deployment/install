@@ -28,7 +28,7 @@ done
 [[ $role == coordinator || $role == worker ]] || usage
 [[ $source_commit =~ ^[0-9a-f]{40}$ ]] || usage
 
-source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 actual_commit=$(git -C "$source_dir" rev-parse --verify HEAD^{commit})
 if [[ $actual_commit != "$source_commit" ]]; then
   echo "Source commit mismatch: expected $source_commit, checkout is $actual_commit" >&2
@@ -38,12 +38,18 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 if [[ $role == coordinator ]]; then
   apt-get update
-  apt-get install -y --no-install-recommends ca-certificates curl git gh supervisor
+  apt-get install -y --no-install-recommends ca-certificates curl git gh supervisor util-linux
   curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball
   "$source_dir/setup.sh"
   install -d -m 0755 /etc/supervisor
   install -d -m 0700 /var/lib/bort
-  install -m 0644 "$source_dir/AGENTS.md" /var/lib/bort/AGENTS.md
+  install -d -m 0755 /opt/bort
+  # Application code can move independently of the installed administration tools.
+  ln -sfnT "$source_dir" /opt/bort/administration
+  ln -sfnT "$source_dir" /opt/bort/application
+  ln -sfnT /opt/bort/application/dist/cli.js /usr/local/bin/bort
+  ln -sfnT /opt/bort/application/AGENTS.md /var/lib/bort/AGENTS.md
+  install -m 0755 "$source_dir/deployment/coordinator/update" /usr/local/sbin/bort-update
   install -m 0644 "$source_dir/deployment/coordinator/supervisor.conf" /etc/supervisor/bort.conf
   install -m 0755 "$source_dir/deployment/coordinator/service" /usr/local/sbin/bort-service
   install -m 0755 "$source_dir/deployment/coordinator/run" /usr/local/bin/bort-coordinator
@@ -61,8 +67,12 @@ chmod 0600 /var/lib/bort-install/role
 installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 receipt_tmp=$(mktemp /var/lib/bort-install/.receipt.XXXXXX)
 trap 'rm -f "$receipt_tmp"' EXIT
-printf '{"role":"%s","sourceCommit":"%s","installedAt":"%s"}\n' \
-  "$role" "$source_commit" "$installed_at" > "$receipt_tmp"
+node --input-type=module - "$role" "$source_commit" "$installed_at" "$source_dir" > "$receipt_tmp" <<'NODE'
+const [role, sourceCommit, installedAt, sourceDirectory] = process.argv.slice(2);
+console.log(JSON.stringify({ role, sourceCommit, installedAt,
+  ...(role === "coordinator" ? { sourceDirectory, deploymentCommit: sourceCommit } : {}),
+}));
+NODE
 chmod 0600 "$receipt_tmp"
 mv -f "$receipt_tmp" /var/lib/bort-install/receipt.json
 trap - EXIT

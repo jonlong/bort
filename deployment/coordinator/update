@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+[[ $# == 1 && ( $1 == start || $1 == status || $1 == rollback ) ]] || {
+  echo 'Usage: bort-update start|status|rollback' >&2; exit 2;
+}
+[[ $(id -u) == 0 ]] || { echo 'bort-update requires root' >&2; exit 1; }
+[[ $(< /var/lib/bort-install/role) == coordinator ]] || {
+  echo 'bort-update requires an installed coordinator' >&2; exit 1;
+}
+
+# Administration is pinned to the installed environment, not the application
+# being replaced. This command remains usable if that application cannot start.
+exec 9>/var/lib/bort-install/update.lock
+if [[ $1 == status ]]; then
+  activity=locked
+  if flock --shared --nonblock 9; then activity=idle; fi
+  exec /usr/local/bin/node /opt/bort/administration/dist/deployment/cli.js status "$activity"
+fi
+flock --exclusive --nonblock 9 || { echo 'An update is already running; use bort update status' >&2; exit 75; }
+exec /usr/local/bin/node /opt/bort/administration/dist/deployment/cli.js "$1"
