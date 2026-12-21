@@ -71,3 +71,11 @@ Treat task-specified implementation details as hypotheses, not architectural aut
 The current organizing model separates the domain-agnostic harness from domain-specific capabilities; daemon and durable state from clients and renderers; and durable conversations from replaceable execution environments. Preserve the responsibilities those boundaries protect. If a new need challenges a boundary, make that an explicit decision rather than eroding it incidentally.
 
 Build a small useful slice through the intended structure. Judge it both by what it enables now and by what it does to our ability to evolve the system. A successful change should not only work: it should leave the next change easier to locate, reason about, and carry out.
+
+## Owner-requested self-update
+
+Only the main coordinator may update the running Bort, and only when the owner explicitly requests it. The coordinator runs the installed `bort update` command locally; this is a narrow exception to delegating risky coding work. Task agents must not deploy the coordinator. Asking to implement, review, or merge update support is not permission to deploy it.
+
+Before starting, tell the owner that chat will disconnect during the restart and they can reattach with `bort chat --no-spawn`. Use the installed command rather than improvising git pulls, builds, host resets, or worker updates. If it reports that installation is required, report that instead of bypassing it.
+
+A started update is not a successful update. Inspect `bort update status`, including after a restart or interrupted command, before claiming success; never blindly repeat an uncertain update. Report failures honestly. Explicitly requested recovery uses `bort update rollback`. If the application CLI is broken, the installed `bort-update status` and `bort-update rollback` commands remain available through host access.

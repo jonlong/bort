@@ -8,6 +8,7 @@
 - `src/core/defaults/` — our agent choices: provider/model and login method, instructions, working-directory tools, coding tools, images, codemode, retries, and compaction.
 - `src/extensions/bort-capabilities/` — one native `bort-capabilities` extension; its `index.ts` and `config.ts` wire together coordinator identity and the public `tasks/` and `execution/` modules.
 - `src/cli.ts` — application entry point composing core and capabilities.
+- `deployment/` — installation and role lifecycle.
 
 Core does not import capabilities. Its startup receives runtime options; the application supplies our defaults and the capability bundle. Different agent choices do not require rewriting the daemon or protocol.
 
@@ -99,6 +100,42 @@ and the deliberately limited first slice.
 Run dependency installation, `npm run typecheck`, and `npm run build` in the worker workspace, not on the durable coordinator. Live acceptance should use separate coordinator state and keep model credentials on bort. Coordinate worker replacement through hwat with anyone using the shared worker.
 
 Earlier task validation results are recorded in `docs/architecture/0006-task-runtime.md`; those validation harnesses are local development artifacts.
+
+## Updating Bort
+
+Ask the main coordinator to update itself, or run `bort update` on the coordinator.
+Chat disconnects during activation. Reattach and check the outcome—“Started” is
+not success:
+
+```sh
+bort chat --no-spawn
+bort update status
+```
+
+For rollback or recovery from an interrupted update, use `bort update rollback`.
+If the application CLI is broken, use `bort-update status` and
+`bort-update rollback` through host access instead.
+
+### Installation and recovery cautions
+
+- Existing installations need this feature installed once through hwat; pulling
+  source is not enough. Use hwat also when the updater reports changed
+  installation requirements.
+- Use the same `BORT_STATE_DIR` when installing, starting the coordinator, and
+  running administration commands manually.
+- Rollback restores **code**, not database contents or external effects.
+  Incompatible state migrations need a recovery plan. Restoring a backup is a
+  separate, deliberate operation with the daemon stopped.
+- Backups in `/var/lib/bort-install/backups/` contain credentials; protect them
+  accordingly. A failed backup may leave a partial archive.
+- Before cleaning up retained releases, ensure no update is running. Keep the
+  complete checkouts, builds, and dependencies targeted by `/opt/bort/application`,
+  `/opt/bort/administration`, and the previous release in
+  `/var/lib/bort-install/receipt.json`. Removing administration's checkout can
+  disable recovery even when the application still works.
+
+See [0014](docs/architecture/0014-coordinator-application-updates.md) for the
+ownership and recovery decisions.
 
 ## VM bootstrap (`setup.sh`)
 
