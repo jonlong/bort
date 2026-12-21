@@ -35,6 +35,11 @@ installer: it can refuse changes that would in fact be compatible. We prefer a
 visible refusal over guessing how to mutate the environment of a running agent.
 There is no compatibility-version scheme or fallback to a silently older release.
 
+State-directory selection remains in core's existing configuration. The installer
+uses it for packaged steering; the daemon and update command use the same
+`BORT_STATE_DIR` setting, with deployment receiving the configured state and socket
+paths rather than choosing its own. Supervisor does not override the setting.
+
 The bootstrap checkout must have a reachable `origin` containing `main`, and
 must be retained with its build and dependencies. It defines the source to trust;
 the updater does not accept repository URLs or arbitrary commands from chat.
@@ -95,7 +100,9 @@ filesystem pointers, and kernel locks, with builds and Supervisor actions stubbe
 where they would modify an installation. They cover preparation failures,
 requirement changes, readiness failure, recovery failure, interrupted activation,
 lost active code, explicit rollback, worker-role rejection, concurrent starts,
-and lock retention after the launcher and runner exit. Separate tests exercise
+installation into a configured state directory, and lock retention after the
+launcher and runner exit. Separate tests exercise
 the real client probe and backup against an isolated credential-free durable
-daemon, including conversation continuity across restart. These tests do not
+daemon using a non-default state directory, including conversation continuity
+across restart. These tests do not
 replace owner-authorized acceptance on an installed coordinator.

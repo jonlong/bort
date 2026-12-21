@@ -99,7 +99,7 @@ and the deliberately limited first slice.
 
 Run dependency installation, `npm run typecheck`, and `npm run build` in the worker workspace, not on the durable coordinator. Live acceptance should use separate coordinator state and keep model credentials on bort. Coordinate worker replacement through hwat with anyone using the shared worker.
 
-Run `npm test` for the committed deployment checks. They use temporary installations, simulated build/service actions, and a real credential-free daemon; they do not deploy anything. The installed-command lock test requires root and is skipped otherwise.
+Run `npm test` for the committed deployment checks. They use temporary installations, simulated build/service actions, and a real credential-free daemon; they do not deploy anything. The installed-command and installer tests require root and are skipped otherwise.
 
 Earlier task validation results are recorded in `docs/architecture/0006-task-runtime.md`; those validation harnesses are local development artifacts.
 
@@ -147,8 +147,10 @@ updates are refused. An interrupted update is not automatically retried.
   require the hwat installation path. The check is conservative: even a
   compatible edit to those files can require installation. There is no automatic
   VM rebuild or silent downgrade when latest main cannot be applied.
-- The installed coordinator's state directory is `/var/lib/bort`, explicitly set
-  by its Supervisor program. Standalone runs still support `BORT_STATE_DIR`.
+- Installation, the daemon, and update commands use the shared `BORT_STATE_DIR`
+  configuration (default `/var/lib/bort`). Set it consistently when installing,
+  starting the coordinator, or running administration commands manually, just as
+  for ordinary chat and backup commands. Supervisor does not override it.
 - `/var/lib/bort-install/update.json` and `update.log` retain the latest operation
   and diagnostics. `receipt.json` records the application `sourceCommit` and the
   environment's `deploymentCommit`; these may differ normally.

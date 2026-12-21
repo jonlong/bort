@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { Installation, atomicJson, execute, installationPaths } from "../dist/deployment/installation.js";
 import { lastUpdate, requestUpdate, runUpdate } from "../dist/deployment/update.js";
+import { loadConfig } from "../dist/core/config.js";
 
 const exec = promisify(execFile);
 const git = async (cwd, ...args) => (await exec("git", args, { cwd })).stdout.trim();
@@ -17,6 +18,7 @@ async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "bort-update-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const paths = installationPaths(root);
+  const config = loadConfig({ BORT_STATE_DIR: join(root, "custom-state") });
   const origin = join(root, "origin");
   const bootstrap = join(root, "bootstrap");
   await mkdir(origin);
@@ -37,13 +39,13 @@ async function fixture(t) {
   await git(origin, "commit", "-qm", "initial");
   const initialCommit = await git(origin, "rev-parse", "HEAD");
   await git(root, "clone", origin, bootstrap);
-  for (const dir of [paths.state, dirname(paths.application), paths.conversationState]) await mkdir(dir, { recursive: true });
+  for (const dir of [paths.state, dirname(paths.application), config.stateDir]) await mkdir(dir, { recursive: true });
   await writeFile(join(paths.state, "role"), "coordinator\n");
   await symlink(bootstrap, paths.application);
   await symlink(bootstrap, paths.administration);
   await atomicJson(paths.receipt, { role: "coordinator", sourceCommit: initialCommit, sourceDirectory: bootstrap,
     deploymentCommit: initialCommit, installedAt: "before" });
-  await writeFile(join(paths.conversationState, "sentinel"), "conversation, credentials, settings stay here");
+  await writeFile(join(config.stateDir, "sentinel"), "conversation, credentials, settings stay here");
   const calls = [];
   const fault = { build: false, backup: false, candidate: false, recovery: false, stop: false };
   const run = async (command, args, options = {}) => {
@@ -60,9 +62,10 @@ async function fixture(t) {
       if (args.includes("backup")) {
         if (fault.backup) throw new Error("test backup failure");
         assert.equal(args[0], join(paths.administration, "dist/cli.js"));
-        assert.equal(options.env.BORT_STATE_DIR, paths.conversationState);
+        assert.equal(options.env.BORT_STATE_DIR, config.stateDir);
         await writeFile(options.stdoutFile, "fixture state archive");
       } else if (args[0].endsWith("/probe.js")) {
+        assert.equal(args[1], config.sockPath);
         const original = await realpath(paths.application) === bootstrap;
         if (original ? fault.recovery : fault.candidate) throw new Error("test missing snapshot");
       }
@@ -70,7 +73,7 @@ async function fixture(t) {
     }
     return (await exec(command, args, options)).stdout.trim();
   };
-  const installation = new Installation(paths, run);
+  const installation = new Installation(config, paths, run);
   const ready = installation.ready.bind(installation);
   installation.ready = () => ready(20);
   const advance = async (name = "src/app.ts", content = "new") => {
@@ -79,7 +82,7 @@ async function fixture(t) {
     await git(origin, "commit", "-qm", `change ${name}`);
     return git(origin, "rev-parse", "HEAD");
   };
-  return { root, paths, origin, bootstrap, initialCommit, advance, installation, calls, fault };
+  return { root, paths, config, origin, bootstrap, initialCommit, advance, installation, calls, fault };
 }
 
 async function apply(f, action = "update") {
@@ -99,7 +102,7 @@ test("exact release, backup, readiness, retained administration, and explicit ro
   assert.equal(receipt.deploymentCommit, f.initialCommit);
   assert.equal(await realpath(f.paths.application), update.to.directory);
   assert.equal(await realpath(f.paths.administration), f.bootstrap);
-  assert.equal(await readFile(join(f.paths.conversationState, "sentinel"), "utf8"), "conversation, credentials, settings stay here");
+  assert.equal(await readFile(join(f.config.stateDir, "sentinel"), "utf8"), "conversation, credentials, settings stay here");
   assert.equal(await readFile(join(f.paths.state, "backups", `${update.id}.tar`), "utf8"), "fixture state archive");
   assert.equal((await lastUpdate(f.installation)).phase, "succeeded");
   assert.deepEqual(serviceCalls(f).map(c => c.args[2]), ["stop", "start", "status"]);
@@ -236,11 +239,41 @@ async function eventually(predicate) {
   throw new Error("Timed out waiting for fixture");
 }
 
+test("installer places steering in the configured state directory", { skip: process.getuid?.() !== 0 }, async t => {
+  const f = await fixture(t);
+  const bin = join(f.root, "bin");
+  for (const dir of [bin, join(f.root, "usr/local/bin"), join(f.root, "usr/local/sbin"), join(f.bootstrap, "dist/core")]) {
+    await mkdir(dir, { recursive: true });
+  }
+  // Relocate installation destinations and stub bootstrap/network commands. This
+  // runs the real install script without modifying the worker's installed system.
+  const script = (await readFile("deployment/install", "utf8"))
+    .replace(/\/(?:etc\/supervisor|opt\/bort|usr\/local|var\/lib\/bort(?:-install)?)/g, path => join(f.root, path));
+  const installer = join(f.bootstrap, "deployment/install");
+  await writeFile(installer, script);
+  for (const name of ["run", "service", "supervisor.conf", "update"]) {
+    await cp(join(repository, "deployment/coordinator", name), join(f.bootstrap, "deployment/coordinator", name));
+  }
+  await cp(join(repository, "dist/core/config.js"), join(f.bootstrap, "dist/core/config.js"));
+  await writeFile(join(f.bootstrap, "setup.sh"), "#!/bin/sh\nexit 0\n");
+  await chmod(join(f.bootstrap, "setup.sh"), 0o755);
+  for (const name of ["apt-get", "curl"]) await writeFile(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await exec("bash", [installer, "--role", "coordinator", "--source-commit", f.initialCommit], {
+    env: { ...process.env, BORT_STATE_DIR: f.config.stateDir, PATH: `${bin}:${process.env.PATH}` },
+  });
+  assert.equal(await realpath(join(f.config.stateDir, "AGENTS.md")), join(f.bootstrap, "AGENTS.md"));
+  assert.equal(await readFile(join(f.config.stateDir, "AGENTS.md"), "utf8"), "old steering");
+  await assert.rejects(readFile(join(f.root, "var/lib/bort/AGENTS.md")), { code: "ENOENT" });
+  assert.doesNotMatch(await readFile(join(f.root, "etc/supervisor/bort.conf"), "utf8"), /environment=.*BORT_STATE_DIR/);
+});
+
 test("installed entry point retains its kernel lock across detachment and parent death", { skip: process.getuid?.() !== 0 }, async t => {
   const f = await fixture(t);
   // Relocate the real built controller and shell entry point into an isolated installation.
   // No test path override exists in the production command.
   await cp(join(repository, "dist/deployment"), join(f.bootstrap, "dist/deployment"), { recursive: true });
+  await mkdir(join(f.bootstrap, "dist/core"), { recursive: true });
+  await cp(join(repository, "dist/core/config.js"), join(f.bootstrap, "dist/core/config.js"));
   const codePath = join(f.bootstrap, "dist/deployment/installation.js");
   const code = await readFile(codePath, "utf8");
   assert.ok(code.includes('installationPaths(root = "/")'));
@@ -255,7 +288,7 @@ test("installed entry point retains its kernel lock across detachment and parent
   const gate = join(f.root, "finish-clone");
   const realGit = (await exec("which", ["git"])).stdout.trim();
   await writeFile(join(bin, "git"), `#!/bin/bash\nif [[ $1 == clone ]]; then\n echo "$PPID" > '${pidPath}'\n while [[ ! -e '${gate}' ]]; do sleep 0.05; done\n exit 1\nfi\nexec '${realGit}' "$@"\n`, { mode: 0o755 });
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  const env = { ...process.env, BORT_STATE_DIR: f.config.stateDir, PATH: `${bin}:${process.env.PATH}` };
   const invoke = (...args) => exec(wrapper, args, { env, timeout: 10_000 });
   let runner;
   t.after(async () => {

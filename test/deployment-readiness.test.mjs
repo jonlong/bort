@@ -9,7 +9,8 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { BortClient } from "../dist/core/client.js";
-import { Installation, installationPaths } from "../dist/deployment/installation.js";
+import { Installation, execute, installationPaths } from "../dist/deployment/installation.js";
+import { loadConfig } from "../dist/core/config.js";
 
 const exec = promisify(execFile);
 const probe = resolve("dist/deployment/probe.js");
@@ -57,18 +58,22 @@ test("an attachment error cannot pass readiness", async t => {
   await assert.rejects(exec(process.execPath, [probe, socket], { timeout: 5000 }), /fixture attachment failure/);
 });
 
-test("real durable chat, state backup, and conversation continuity across restart", async t => {
+test("daemon, update readiness, and backup share a configured state directory across restart", async t => {
   const root = await directory(t);
   const paths = installationPaths(root);
+  const env = { ...process.env, BORT_STATE_DIR: join(root, "custom-state"), BORT_WORK_DIR: join(root, "work") };
+  const config = loadConfig(env);
+  const installation = new Installation(config, paths, (command, args, options) =>
+    command === "supervisorctl" ? Promise.resolve("bort RUNNING pid 123") : execute(command, args, options));
   await mkdir(paths.state, { recursive: true });
   await mkdir(dirname(paths.administration), { recursive: true });
   await symlink(resolve("."), paths.administration);
-  const socket = join(paths.conversationState, "bort.sock");
+  const socket = config.sockPath;
   const code = `
     import { createModels } from '@earendil-works/pi-ai/models';
     import { loadConfig } from ${JSON.stringify(pathToFileURL(resolve("dist/core/config.js")).href)};
     import { runServe } from ${JSON.stringify(pathToFileURL(resolve("dist/core/serve.js")).href)};
-    await runServe(loadConfig({ BORT_STATE_DIR: ${JSON.stringify(paths.conversationState)}, BORT_WORK_DIR: ${JSON.stringify(join(root, "work"))} }), { models: createModels() });
+    await runServe(loadConfig(), { models: createModels() });
   `;
   let daemon;
   let client;
@@ -91,7 +96,7 @@ test("real durable chat, state backup, and conversation continuity across restar
     }
   });
   const start = async () => {
-    daemon = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "pipe"] });
+    daemon = spawn(process.execPath, ["--input-type=module", "-e", code], { env, stdio: ["ignore", "pipe", "pipe"] });
     await new Promise((resolve, reject) => {
       let output = "";
       const timer = setTimeout(() => reject(new Error(`Fixture startup timed out: ${output}`)), 10_000);
@@ -102,7 +107,7 @@ test("real durable chat, state backup, and conversation continuity across restar
       daemon.stderr.on("data", chunk => { output += chunk; });
       daemon.once("exit", () => { clearTimeout(timer); reject(new Error(output)); });
     });
-    await exec(process.execPath, [probe, socket], { timeout: 5000 });
+    await installation.ready(5000);
     client = await BortClient.connect(socket);
   };
   await start();
@@ -113,8 +118,7 @@ test("real durable chat, state backup, and conversation continuity across restar
   while (Date.now() < deadline && (client.isBusy() || !JSON.stringify(client.getView().entries).includes("must survive"))) await delay(20);
   const entries = JSON.stringify(client.getView().entries);
   assert.match(entries, /must survive/);
-  await writeFile(join(paths.conversationState, "mcp.json"), '{"mcpServers":{}}');
-  const installation = new Installation(paths);
+  await writeFile(join(config.stateDir, "mcp.json"), '{"mcpServers":{}}');
   await installation.backup("real-daemon");
   const archive = join(paths.state, "backups/real-daemon.tar");
   const listing = (await exec("tar", ["-tf", archive])).stdout;
@@ -125,6 +129,6 @@ test("real durable chat, state backup, and conversation continuity across restar
   assert.equal(client.getView().conversation.id, id);
   assert.equal(JSON.stringify(client.getView().entries), entries);
   assert.match(JSON.stringify(client.getView().docs), /high/);
-  assert.equal(await readFile(join(paths.conversationState, "mcp.json"), "utf8"), '{"mcpServers":{}}');
+  assert.equal(await readFile(join(config.stateDir, "mcp.json"), "utf8"), '{"mcpServers":{}}');
   await stop();
 });

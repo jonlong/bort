@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { fstatSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { loadConfig } from "../core/config.js";
 import { Installation, atomicJson, execute } from "./installation.js";
 import { lastUpdate, needsRecovery, requestUpdate, runUpdate, type Update } from "./update.js";
 
@@ -34,7 +35,7 @@ async function main(): Promise<void> {
   const [command, argument, ...extra] = process.argv.slice(2);
   if (extra.length) throw new Error("Unexpected arguments");
   let commandLock: number | undefined = 9;
-  const installation = new Installation(undefined, (command, args, options) => execute(command, args, { ...options, lockFd: commandLock }));
+  const installation = new Installation(loadConfig(), undefined, (command, args, options) => execute(command, args, { ...options, lockFd: commandLock }));
   if (command === "run") {
     commandLock = 3;
     fstatSync(commandLock);

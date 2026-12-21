@@ -4,6 +4,7 @@ import { closeSync, openSync } from "node:fs";
 import { mkdir, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import type { BortConfig } from "../core/config.js";
 
 export interface Release { directory: string; commit: string }
 export interface Receipt {
@@ -27,7 +28,6 @@ export function installationPaths(root = "/") {
     administration: join(root, "opt/bort/administration"),
     releases: join(root, "opt/bort/releases"),
     supervisor: join(root, "etc/supervisor/bort.conf"),
-    conversationState: join(root, "var/lib/bort"),
   };
 }
 export type InstallationPaths = ReturnType<typeof installationPaths>;
@@ -81,7 +81,11 @@ export function installedRelease(receipt: Receipt): Release {
 }
 
 export class Installation {
-  constructor(readonly paths = installationPaths(), private readonly run: Execute = execute) {}
+  constructor(
+    readonly config: Pick<BortConfig, "stateDir" | "sockPath">,
+    readonly paths = installationPaths(),
+    private readonly run: Execute = execute,
+  ) {}
 
   async receipt(): Promise<Receipt> {
     const receipt = await readJson<Receipt>(this.paths.receipt);
@@ -138,7 +142,7 @@ export class Installation {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     await this.run(process.execPath, [join(this.paths.administration, "dist/cli.js"), "backup"], {
       stdoutFile: join(directory, `${id}.tar`), timeout: 120_000,
-      env: { ...process.env, BORT_STATE_DIR: this.paths.conversationState },
+      env: { ...process.env, BORT_STATE_DIR: this.config.stateDir },
     });
   }
 
@@ -170,7 +174,7 @@ export class Installation {
       try {
         const status = await this.run("supervisorctl", ["-c", this.paths.supervisor, "status", "bort"], { timeout: Math.min(5000, Math.max(1, deadline - Date.now())) });
         if (!/^bort\s+RUNNING\b/.test(status)) throw new Error(status);
-        await this.run(process.execPath, [join(this.paths.administration, "dist/deployment/probe.js"), join(this.paths.conversationState, "bort.sock")], {
+        await this.run(process.execPath, [join(this.paths.administration, "dist/deployment/probe.js"), this.config.sockPath], {
           timeout: Math.min(5000, Math.max(1, deadline - Date.now())),
         });
         return;

@@ -41,14 +41,20 @@ if [[ $role == coordinator ]]; then
   apt-get install -y --no-install-recommends ca-certificates curl git gh supervisor util-linux
   curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --tarball
   "$source_dir/setup.sh"
+  state_dir=$(node --input-type=module -e '
+    import { pathToFileURL } from "node:url";
+    const { loadConfig } = await import(pathToFileURL(process.argv[1]).href);
+    process.stdout.write(loadConfig().stateDir);
+  ' "$source_dir/dist/core/config.js")
   install -d -m 0755 /etc/supervisor
-  install -d -m 0700 /var/lib/bort
+  # Supervisor logs retain their installed location; conversation state is configurable.
+  install -d -m 0700 /var/lib/bort "$state_dir"
   install -d -m 0755 /opt/bort
   # Application code can move independently of the installed administration tools.
   ln -sfnT "$source_dir" /opt/bort/administration
   ln -sfnT "$source_dir" /opt/bort/application
   ln -sfnT /opt/bort/application/dist/cli.js /usr/local/bin/bort
-  ln -sfnT /opt/bort/application/AGENTS.md /var/lib/bort/AGENTS.md
+  ln -sfnT /opt/bort/application/AGENTS.md "$state_dir/AGENTS.md"
   install -m 0755 "$source_dir/deployment/coordinator/update" /usr/local/sbin/bort-update
   install -m 0644 "$source_dir/deployment/coordinator/supervisor.conf" /etc/supervisor/bort.conf
   install -m 0755 "$source_dir/deployment/coordinator/service" /usr/local/sbin/bort-service
