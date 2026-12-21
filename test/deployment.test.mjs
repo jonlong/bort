@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { Installation, atomicJson, execute, installationPaths } from "../dist/deployment/installation.js";
-import { lastUpdate, requestUpdate, runUpdate } from "../dist/deployment/update.js";
-import { loadConfig } from "../dist/core/config.js";
+import { Installation, atomicJson, execute, installationPaths } from "../dist/deployment/coordinator/installation.js";
+import { lastUpdate, requestUpdate, runUpdate } from "../dist/deployment/coordinator/update.js";
+import { loadConfig } from "../dist/src/core/config.js";
 
 const exec = promisify(execFile);
 const git = async (cwd, ...args) => (await exec("git", args, { cwd })).stdout.trim();
@@ -33,7 +33,7 @@ async function fixture(t) {
     ".nvmrc": process.version.slice(1), ".gitignore": "dist/\nnode_modules/\n",
     "package.json": '{"type":"module"}', "src/app.ts": "old", "AGENTS.md": "old steering",
     "setup.sh": "fixture setup", "deployment/install": "fixture install",
-    "deployment/coordinator/service": "fixture service", "src/deployment/cli.ts": "fixture controller",
+    "deployment/coordinator/service": "fixture service", "deployment/coordinator/cli.ts": "fixture controller",
   })) await put(join(origin, name), content);
   await git(origin, "add", ".");
   await git(origin, "commit", "-qm", "initial");
@@ -61,7 +61,7 @@ async function fixture(t) {
     if (command === process.execPath) {
       if (args.includes("backup")) {
         if (fault.backup) throw new Error("test backup failure");
-        assert.equal(args[0], join(paths.administration, "dist/cli.js"));
+        assert.equal(args[0], join(paths.administration, "dist/src/cli.js"));
         assert.equal(options.env.BORT_STATE_DIR, config.stateDir);
         await writeFile(options.stdoutFile, "fixture state archive");
       } else if (args[0].endsWith("/probe.js")) {
@@ -133,7 +133,7 @@ for (const failure of ["build", "backup"]) test(`${failure} failure leaves activ
   assert.equal((await lastUpdate(f.installation)).phase, "failed");
 });
 
-for (const name of [".nvmrc", "setup.sh", "deployment/install", "deployment/coordinator/service", "src/deployment/cli.ts"]) {
+for (const name of [".nvmrc", "setup.sh", "deployment/install", "deployment/coordinator/service", "deployment/coordinator/cli.ts"]) {
   test(`changed installed requirement ${name} refuses application-only update`, async t => {
     const f = await fixture(t);
     await f.advance(name, "changed requirement");
@@ -242,7 +242,7 @@ async function eventually(predicate) {
 test("installer places steering in the configured state directory", { skip: process.getuid?.() !== 0 }, async t => {
   const f = await fixture(t);
   const bin = join(f.root, "bin");
-  for (const dir of [bin, join(f.root, "usr/local/bin"), join(f.root, "usr/local/sbin"), join(f.bootstrap, "dist/core")]) {
+  for (const dir of [bin, join(f.root, "usr/local/bin"), join(f.root, "usr/local/sbin"), join(f.bootstrap, "dist/src/core")]) {
     await mkdir(dir, { recursive: true });
   }
   // Relocate installation destinations and stub bootstrap/network commands. This
@@ -254,13 +254,15 @@ test("installer places steering in the configured state directory", { skip: proc
   for (const name of ["run", "service", "supervisor.conf", "update"]) {
     await cp(join(repository, "deployment/coordinator", name), join(f.bootstrap, "deployment/coordinator", name));
   }
-  await cp(join(repository, "dist/core/config.js"), join(f.bootstrap, "dist/core/config.js"));
+  await cp(join(repository, "dist/src/core/config.js"), join(f.bootstrap, "dist/src/core/config.js"));
+  await writeFile(join(f.bootstrap, "dist/src/cli.js"), "// fixture application entry point\n");
   await writeFile(join(f.bootstrap, "setup.sh"), "#!/bin/sh\nexit 0\n");
   await chmod(join(f.bootstrap, "setup.sh"), 0o755);
   for (const name of ["apt-get", "curl"]) await writeFile(join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   await exec("bash", [installer, "--role", "coordinator", "--source-commit", f.initialCommit], {
     env: { ...process.env, BORT_STATE_DIR: f.config.stateDir, PATH: `${bin}:${process.env.PATH}` },
   });
+  assert.equal(await realpath(join(f.root, "usr/local/bin/bort")), join(f.bootstrap, "dist/src/cli.js"));
   assert.equal(await realpath(join(f.config.stateDir, "AGENTS.md")), join(f.bootstrap, "AGENTS.md"));
   assert.equal(await readFile(join(f.config.stateDir, "AGENTS.md"), "utf8"), "old steering");
   await assert.rejects(readFile(join(f.root, "var/lib/bort/AGENTS.md")), { code: "ENOENT" });
@@ -271,10 +273,10 @@ test("installed entry point retains its kernel lock across detachment and parent
   const f = await fixture(t);
   // Relocate the real built controller and shell entry point into an isolated installation.
   // No test path override exists in the production command.
-  await cp(join(repository, "dist/deployment"), join(f.bootstrap, "dist/deployment"), { recursive: true });
-  await mkdir(join(f.bootstrap, "dist/core"), { recursive: true });
-  await cp(join(repository, "dist/core/config.js"), join(f.bootstrap, "dist/core/config.js"));
-  const codePath = join(f.bootstrap, "dist/deployment/installation.js");
+  await cp(join(repository, "dist/deployment/coordinator"), join(f.bootstrap, "dist/deployment/coordinator"), { recursive: true });
+  await mkdir(join(f.bootstrap, "dist/src/core"), { recursive: true });
+  await cp(join(repository, "dist/src/core/config.js"), join(f.bootstrap, "dist/src/core/config.js"));
+  const codePath = join(f.bootstrap, "dist/deployment/coordinator/installation.js");
   const code = await readFile(codePath, "utf8");
   assert.ok(code.includes('installationPaths(root = "/")'));
   await writeFile(codePath, code.replace('installationPaths(root = "/")', `installationPaths(root = ${JSON.stringify(f.root)})`));

@@ -16,7 +16,7 @@ exec 9>/var/lib/bort-install/update.lock
 if [[ $1 == status ]]; then
   activity=locked
   if flock --shared --nonblock 9; then activity=idle; fi
-  exec /usr/local/bin/node /opt/bort/administration/dist/deployment/cli.js status "$activity"
+  exec /usr/local/bin/node /opt/bort/administration/dist/deployment/coordinator/cli.js status "$activity"
 fi
 flock --exclusive --nonblock 9 || { echo 'An update is already running; use bort update status' >&2; exit 75; }
-exec /usr/local/bin/node /opt/bort/administration/dist/deployment/cli.js "$1"
+exec /usr/local/bin/node /opt/bort/administration/dist/deployment/coordinator/cli.js "$1"
