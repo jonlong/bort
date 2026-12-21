@@ -108,14 +108,9 @@ not turn every application update into a two-machine transaction.
 
 ## Verification
 
-Committed tests exercise the administration interfaces with real Git checkouts,
-filesystem pointers, and kernel locks, with builds and Supervisor actions stubbed
-where they would modify an installation. They cover preparation failures,
-requirement changes, readiness failure, recovery failure, interrupted activation,
-lost active code, explicit rollback, worker-role rejection, concurrent starts,
-installation into a configured state directory, administration status with a
-missing application, and lock retention after the launcher and runner exit.
-Separate tests exercise the real client probe and backup against an isolated
-credential-free durable daemon using a non-default state directory, including
-conversation continuity across restart. These tests do not replace owner-authorized
-acceptance on an installed coordinator.
+Local validation passed for preparation and startup failures, recovery,
+interruption, concurrent updates, lock retention, and configured state paths.
+An isolated credential-free durable daemon verified backup, readiness, and
+conversation continuity across restart. Validation harnesses are not retained
+in this change; these results do not replace owner-authorized acceptance on an
+installed coordinator.

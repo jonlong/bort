@@ -99,8 +99,6 @@ and the deliberately limited first slice.
 
 Run dependency installation, `npm run typecheck`, and `npm run build` in the worker workspace, not on the durable coordinator. Live acceptance should use separate coordinator state and keep model credentials on bort. Coordinate worker replacement through hwat with anyone using the shared worker.
 
-Run `npm test` for isolated checks; some installation checks require root and are skipped otherwise.
-
 Earlier task validation results are recorded in `docs/architecture/0006-task-runtime.md`; those validation harnesses are local development artifacts.
 
 ## Updating Bort
