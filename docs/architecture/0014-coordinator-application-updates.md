@@ -13,6 +13,19 @@ explicit owner request also authorizes the installed coordinator to select
 current main for an application update. Neither happens merely because main
 moves. Implementing or reviewing update support does not authorize deployment.
 
+## One source home for deployment
+
+Deployment is organized by installed role, not implementation language. The
+coordinator's scripts and TypeScript cooperate in one update lifecycle, including
+the lock handoff, so they belong together. Keeping TypeScript under `src/` would
+avoid build changes but make that responsibility harder to locate and follow.
+We accept the one-time build-path changes instead; the compiler layout follows
+the responsibility, while the public `deployment/install` contract stays intact.
+
+Putting this code together does not combine the application and administration
+lifetimes. Their separation is expressed by the installed entry points and
+release references, not by splitting the source across two deployment directories.
+
 ## Two lifetimes within the coordinator installation
 
 The application and its installed environment have different lifetimes. The
@@ -100,9 +113,9 @@ filesystem pointers, and kernel locks, with builds and Supervisor actions stubbe
 where they would modify an installation. They cover preparation failures,
 requirement changes, readiness failure, recovery failure, interrupted activation,
 lost active code, explicit rollback, worker-role rejection, concurrent starts,
-installation into a configured state directory, and lock retention after the
-launcher and runner exit. Separate tests exercise
-the real client probe and backup against an isolated credential-free durable
-daemon using a non-default state directory, including conversation continuity
-across restart. These tests do not
-replace owner-authorized acceptance on an installed coordinator.
+installation into a configured state directory, administration status with a
+missing application, and lock retention after the launcher and runner exit.
+Separate tests exercise the real client probe and backup against an isolated
+credential-free durable daemon using a non-default state directory, including
+conversation continuity across restart. These tests do not replace owner-authorized
+acceptance on an installed coordinator.

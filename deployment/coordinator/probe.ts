@@ -1,4 +1,4 @@
-import { BortClient } from "../core/client.js";
+import { BortClient } from "../../src/core/client.js";
 
 // Run in a bounded subprocess: attach using the ordinary client, submit nothing,
 // and never start a daemon. The deployment controller owns the retry deadline.

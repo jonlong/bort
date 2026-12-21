@@ -8,7 +8,7 @@
 - `src/core/defaults/` — our agent choices: provider/model and login method, instructions, working-directory tools, coding tools, images, codemode, retries, and compaction.
 - `src/extensions/bort-capabilities/` — one native `bort-capabilities` extension; its `index.ts` and `config.ts` wire together coordinator identity and the public `tasks/` and `execution/` modules.
 - `src/cli.ts` — application entry point composing core and capabilities.
-- `deployment/` and `src/deployment/` — installed role behavior and coordinator application updates, independent of conversations and worker execution.
+- `deployment/` — installed-role behavior, grouped into `coordinator/` and `worker/`; scripts, configuration, and TypeScript live together, with the exact-commit installer at `deployment/install`.
 
 Core does not import capabilities. Its startup receives runtime options; the application supplies our defaults and the capability bundle. Different agent choices do not require rewriting the daemon or protocol.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 import { runBackup, runRestore } from "./core/backup.js";
-import { runUpdateCommand } from "./deployment/command.js";
+import { runUpdateCommand } from "../deployment/coordinator/command.js";
 import { BortClient } from "./core/client.js";
 import { loadConfig } from "./core/config.js";
 import {
