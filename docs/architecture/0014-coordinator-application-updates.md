@@ -43,11 +43,13 @@ Preparation is separation from active code, not a security sandbox.
 
 ## Chat and runtime boundaries
 
-The capability supplies coordinator-only instructions for this operation, using
-the ordinary local shell tool and application CLI. Explicit self-administration
-is a narrow exception to delegating risky coding work. Tasks never acquire
-coordinator deployment authority. This is an authority policy, not a new sandbox
-or a general approval framework.
+The shared `AGENTS.md` supplies this operation's instructions through the existing
+instruction loader, explicitly restricting deployment to the main coordinator.
+The coordinator uses the ordinary local shell tool and application CLI. Explicit
+self-administration is a narrow exception to delegating risky coding work. Tasks
+never acquire coordinator deployment authority. This is an authority policy, not
+a new sandbox or a general approval framework; it needs no separate capability
+module or prompt-section registration.
 
 The update runs outside the process it stops. A kernel lock is inherited through
 that handoff and by subprocesses, so neither the initiating tool's exit nor an

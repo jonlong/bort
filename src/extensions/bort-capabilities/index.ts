@@ -4,7 +4,6 @@ import { createExecution } from "./execution/index.js";
 import { createTasks, taskCli } from "./tasks/index.js";
 import { createRex } from "./rex/index.js";
 import { coordinatorSection } from "./coordinator.js";
-import { administrationSection } from "./administration.js";
 import type { loadCapabilitiesConfig } from "./config.js";
 
 export { loadCapabilitiesConfig, capabilitiesEnvironmentHelp } from "./config.js";
@@ -21,7 +20,7 @@ export function createCapabilities(config: ReturnType<typeof loadCapabilitiesCon
     extension: defineExtension({
       name: "bort-capabilities",
       ...tasks.registrations,
-      sections: [coordinatorSection, administrationSection, ...tasks.registrations.sections],
+      sections: [coordinatorSection, ...tasks.registrations.sections],
     }),
     environment: execution.environment,
     initialize(harness) { rex.initialize(harness); tasks.initialize(harness); },
